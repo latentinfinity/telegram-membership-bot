@@ -37,6 +37,11 @@
 //   C > 60 <=> A*B > 2.25, C >= 65 <=> A*B >= 169/49.
 //   C > 60 (strictly greater) and f 3+ (f 3.00 or more) -> how often Over 2.5 (3+ goals).
 //   C >= 65 (65 included) and f 4+ (f 4.00 or more) -> how often Over 3.5 (4+ goals).
+//   FINAL (home:away): a predicted score. Home: tH = (1/3)*max(hs,ac) + (2/3)*min(hs,ac),
+//   c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole number (0.5 up).
+//   Away: the same with (as,hc). If max is 0 the side is 0. Exact integer maths.
+//   Final total (home + away) = 3 -> how often Over 2.5 (3+ goals).
+//   Final total (home + away) 4 or more (4 included) -> how often Over 3.5 (4+ goals).
 //   OVER: Score, Score 2, Value 1, Value 2 (rate x score); hit = 3 or more goals.
 //   OVER P: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac),
 //   Neo Away = (1/4)*max(as,hc) + (3/4)*min(as,hc), NeoSum = Neo Home + Neo Away.
@@ -80,6 +85,7 @@ const COLS = 'fd_match_id, comp_code, hs, hc, asc_, ac, real_home, real_away';
 function round2(n: number): number {
   return Number(n.toFixed(2));
 }
+
 function hundredths(n: number): number {
   return Math.round(round2(n) * 100);
 }
@@ -112,8 +118,22 @@ function cProduct700(hsH: number, hcH: number, asH: number, acH: number): number
   return aH7 * bH7;
 }
 
+// FINAL, one side. xH and yH = the two averages of that side in hundredths
+// (home side: hs and ac, away side: as and hc).
+//   t = (1/3)*max + (2/3)*min, c = min/max, d = t*c, the side = d rounded to the nearest whole
+//   number (0.5 goes up). With M = max and m = min in hundredths: t = (M + 2m)/300 and c = m/M,
+//   so d = (M + 2m)*m / (300*M). Exact integer rounding half up. If max is 0 the side is 0.
+function finalSide(xH: number, yH: number): number {
+  const M = Math.max(xH, yH);
+  const m = Math.min(xH, yH);
+  if (M <= 0) return 0;
+  const num = (M + 2 * m) * m;
+  const den = 300 * M;
+  return Math.floor((2 * num + den) / (2 * den));
+}
+
 // ── Copy graded matches into the permanent table ──────────────────────────
-export async function copyTracked(): Promise<{ ok: boolean; copied: number; error?: string }> {
+export async function copyTracked(): Promise < { ok: boolean;copied: number;error ? : string } > {
   try {
     const supabase = createAdminClient();
     const g = await supabase
@@ -138,7 +158,7 @@ export async function copyTracked(): Promise<{ ok: boolean; copied: number; erro
       ac: number | string;
       real_home: number;
       real_away: number;
-    }[];
+    } [];
     if (src.length === 0) return { ok: true, copied: 0 };
     const rows = src.map((r) => ({
       fd_match_id: r.fd_match_id,
@@ -177,24 +197,24 @@ type TrackRow = {
 
 async function fetchRows(
   code: string | null
-): Promise<{ ok: true; rows: TrackRow[] } | { ok: false; error: string }> {
+): Promise < { ok: true;rows: TrackRow[] } | { ok: false;error: string } > {
   try {
     const supabase = createAdminClient();
     const rows: TrackRow[] = [];
     for (let p = 0; p < MAX_PAGES; p++) {
       const from = p * PAGE;
-      const res = code
-        ? await supabase
-            .from('fd_track')
-            .select(COLS)
-            .eq('comp_code', code)
-            .order('fd_match_id', { ascending: true })
-            .range(from, from + PAGE - 1)
-        : await supabase
-            .from('fd_track')
-            .select(COLS)
-            .order('fd_match_id', { ascending: true })
-            .range(from, from + PAGE - 1);
+      const res = code ?
+        await supabase
+        .from('fd_track')
+        .select(COLS)
+        .eq('comp_code', code)
+        .order('fd_match_id', { ascending: true })
+        .range(from, from + PAGE - 1) :
+        await supabase
+        .from('fd_track')
+        .select(COLS)
+        .order('fd_match_id', { ascending: true })
+        .range(from, from + PAGE - 1);
       if (res.error) return { ok: false, error: 'could not read the tracking' };
       const part = (res.data ?? []) as unknown as TrackRow[];
       part.forEach((r) => rows.push(r));
@@ -207,50 +227,49 @@ async function fetchRows(
   }
 }
 
-export type TrackComp = { code: string; name: string; count: number };
+export type TrackComp = { code: string;name: string;count: number };
 
-export async function listTrackComps(): Promise<
-  { ok: true; comps: TrackComp[]; total: number } | { ok: false; error: string }
-> {
-  try {
-    const supabase = createAdminClient();
-    const counts: Record<string, number> = {};
-    let total = 0;
-    for (let p = 0; p < MAX_PAGES; p++) {
-      const from = p * PAGE;
-      const res = await supabase
-        .from('fd_track')
-        .select('comp_code')
-        .order('fd_match_id', { ascending: true })
-        .range(from, from + PAGE - 1);
-      if (res.error) return { ok: false, error: 'could not read the tracking' };
-      const part = (res.data ?? []) as unknown as { comp_code: string }[];
-      part.forEach((r) => {
-        counts[r.comp_code] = (counts[r.comp_code] ?? 0) + 1;
-        total++;
+export async function listTrackComps(): Promise < { ok: true;comps: TrackComp[];total: number } | { ok: false;error: string } >
+  {
+    try {
+      const supabase = createAdminClient();
+      const counts: Record < string, number > = {};
+      let total = 0;
+      for (let p = 0; p < MAX_PAGES; p++) {
+        const from = p * PAGE;
+        const res = await supabase
+          .from('fd_track')
+          .select('comp_code')
+          .order('fd_match_id', { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (res.error) return { ok: false, error: 'could not read the tracking' };
+        const part = (res.data ?? []) as unknown as { comp_code: string } [];
+        part.forEach((r) => {
+          counts[r.comp_code] = (counts[r.comp_code] ?? 0) + 1;
+          total++;
+        });
+        if (part.length < PAGE) break;
+      }
+      const cp = await supabase.from('fd_competitions').select('code, name');
+      const names: Record < string, string > = {};
+      ((cp.data ?? []) as unknown as { code: string;name: string } []).forEach((c) => {
+        names[c.code] = c.name;
       });
-      if (part.length < PAGE) break;
+      const comps: TrackComp[] = Object.keys(counts).map((code) => ({
+        code,
+        name: names[code] ? names[code] : code,
+        count: counts[code],
+      }));
+      comps.sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, comps, total };
+    } catch (e) {
+      console.error('track comps failed');
+      return { ok: false, error: 'something went wrong' };
     }
-    const cp = await supabase.from('fd_competitions').select('code, name');
-    const names: Record<string, string> = {};
-    ((cp.data ?? []) as unknown as { code: string; name: string }[]).forEach((c) => {
-      names[c.code] = c.name;
-    });
-    const comps: TrackComp[] = Object.keys(counts).map((code) => ({
-      code,
-      name: names[code] ? names[code] : code,
-      count: counts[code],
-    }));
-    comps.sort((a, b) => a.name.localeCompare(b.name));
-    return { ok: true, comps, total };
-  } catch (e) {
-    console.error('track comps failed');
-    return { ok: false, error: 'something went wrong' };
   }
-}
 
 // ── Averages ──────────────────────────────────────────────────────────────
-type Acc = { n: number; won: number; sumWon: number; sumOther: number };
+type Acc = { n: number;won: number;sumWon: number;sumOther: number };
 const newAcc = (): Acc => ({ n: 0, won: 0, sumWon: 0, sumOther: 0 });
 
 function addTo(a: Acc, value: number, hit: boolean) {
@@ -263,9 +282,11 @@ function addTo(a: Acc, value: number, hit: boolean) {
     a.sumOther += value;
   }
 }
+
 function avg(sum: number, n: number): string {
   return n > 0 ? (sum / n).toFixed(3) : '-';
 }
+
 function pct(a: Acc): string {
   return a.n > 0 ? Math.round((a.won * 100) / a.n) + '%' : '-';
 }
@@ -285,15 +306,17 @@ function line(label: string, a: Acc, hitWord: string, _otherWord: string): strin
 }
 
 // f band counters: how many matches, and how many had 2+, 3+ and 4+ goals.
-type FBand = { n: number; o15: number; o25: number; o35: number };
+type FBand = { n: number;o15: number;o25: number;o35: number };
 const newBand = (): FBand => ({ n: 0, o15: 0, o25: 0, o35: 0 });
+
 function fpct(hits: number, n: number): string {
   return n > 0 ? Math.round((hits * 100) / n) + '% (' + hits + ' of ' + n + ')' : '-';
 }
 
-// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C and OVER P counters.
-type WinCount = { n: number; won: number };
+// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C, Final and OVER P counters.
+type WinCount = { n: number;won: number };
 const newWin = (): WinCount => ({ n: 0, won: 0 });
+
 function addWin(w: WinCount, won: boolean) {
   w.n++;
   if (won) w.won++;
@@ -301,21 +324,21 @@ function addWin(w: WinCount, won: boolean) {
 
 export async function trackMessages(
   code: string | null
-): Promise<{ ok: true; messages: string[] } | { ok: false; error: string }> {
+): Promise < { ok: true;messages: string[] } | { ok: false;error: string } > {
   try {
     let name = 'All leagues';
     if (code !== null) {
       const supabase = createAdminClient();
       const cp = await supabase.from('fd_competitions').select('name').eq('code', code).maybeSingle();
       name =
-        cp.data && typeof (cp.data as { name?: string }).name === 'string'
-          ? (cp.data as { name: string }).name
-          : code;
+        cp.data && typeof(cp.data as { name ? : string }).name === 'string' ?
+        (cp.data as { name: string }).name :
+        code;
     }
     const got = await fetchRows(code);
     if (!got.ok) return got;
     const rows = got.rows;
-
+    
     const winAcc = newAcc();
     const rxAcc = newAcc();
     const drawAcc = newAcc();
@@ -346,6 +369,8 @@ export async function trackMessages(
     const fNeo4Over25 = newWin(); // f 4+ AND NeoSum 4+ -> Over 2.5 (3+ goals)
     const c60f3Over25 = newWin(); // C > 60 and f 3+ -> Over 2.5 (3+ goals)
     const c65f4Over35 = newWin(); // C >= 65 and f 4+ -> Over 3.5 (4+ goals)
+    const final3Over25 = newWin(); // Final total = 3 -> Over 2.5 (3+ goals)
+    const final4Over35 = newWin(); // Final total 4+ -> Over 3.5 (4+ goals)
     const pOver35 = newWin(); // P 80+ -> Over 3.5
     const p80Over25 = newWin(); // P 80+ -> Over 2.5
     const pOver25 = newWin(); // P 70+ -> Over 2.5
@@ -355,7 +380,7 @@ export async function trackMessages(
     let overCount = 0;
     let drawMatches = 0;
     let drawHits = 0;
-
+    
     rows.forEach((r) => {
       const hs = round2(Number(r.hs));
       const hc = round2(Number(r.hc));
@@ -373,13 +398,13 @@ export async function trackMessages(
       const ap = awayPoint(hs, hc, as, ac);
       const homeWon = rh > ra;
       const awayWon = ra > rh;
-
+      
       addTo(winAcc, hp, homeWon);
       addTo(winAcc, ap, awayWon);
       const q = rxQualifies(hsH, hcH, asH, acH);
       if (q.home) addTo(rxAcc, hp / ap, homeWon);
       if (q.away) addTo(rxAcc, ap / hp, awayWon);
-
+      
       // Star, heart, 💥 and trust for RX 2+ sides. The heart is T of 60 or more (60 included),
       // the same rule as the ranking list. 💥 is the Neo rate of 2 or more (boomQualifies).
       // Trust is also counted on its own.
@@ -412,18 +437,18 @@ export async function trackMessages(
           if (t !== null && t >= 60) addWin(trustSides, awayWon);
         }
       }
-
+      
       if (isDraw(hsH, hcH, asH, acH)) {
         drawMatches++;
         const level = rh === ra;
         if (level) drawHits++;
         addTo(drawAcc, Math.abs(hp - ap), level);
       }
-
+      
       const goals = rh + ra;
       const over = goals >= 3;
       if (over) overCount++;
-
+      
       // GG + OVER 2.5: matches in the ranking's GG + Over 2.5 list.
       // Hit = both teams scored AND 3+ goals. Also counted: GG alone and Over 2.5 alone.
       if (ggOverQualifies(hsH, hcH, asH, acH)) {
@@ -432,12 +457,12 @@ export async function trackMessages(
         addWin(ggOnly, bothScored);
         addWin(ggOver25, over);
       }
-
+      
       const fH = fHundredths(hs, hc, as, ac);
-
+      
       // Neo parts in 1/400 (exact integers). 2 = 800, 4 = 1600, 4.5 = 1800.
       const neo = neoParts400(hsH, hcH, asH, acH);
-
+      
       // TEAM OVER 1.5: a team whose Neo is 2 or more (800 or more).
       // Counted twice per side: the team scored 2+ goals, and the team won the actual match
       // (scored more than its opponent; a draw is not a win).
@@ -449,7 +474,7 @@ export async function trackMessages(
         addWin(teamOver15, ra >= 2);
         addWin(teamOver15Won, awayWon);
       }
-
+      
       // NEOSUM: NeoSum in 1/400 (exact integers). 4.5 = 1800, 4 = 1600, both included.
       // NeoSum 4.5+ -> Over 3.5 (4+ goals). NeoSum 4+ -> Over 2.5 (3+ goals).
       // f 4+ (fH 400 or more) AND NeoSum 4+ -> Over 3.5 and Over 2.5.
@@ -464,7 +489,7 @@ export async function trackMessages(
           addWin(fNeo4Over25, goals >= 3);
         }
       }
-
+      
       // C: C > 60 and f 3+ (fH 300 or more) -> Over 2.5. C >= 65 and f 4+ (fH 400 or more) -> Over 3.5.
       // Exact: C > 60 <=> product > 1,102,500. C >= 65 <=> product >= 1,690,000 (product = A*7 x B*7, hundredths).
       const cProd = cProduct700(hsH, hcH, asH, acH);
@@ -474,7 +499,17 @@ export async function trackMessages(
       if (cProd >= 1690000 && fH >= 400) {
         addWin(c65f4Over35, goals >= 4);
       }
-
+      
+      // FINAL (home:away): home uses (hs, ac), away uses (as, hc), each rounded to a whole number.
+      // Final total = 3 -> Over 2.5 (3+ goals). Final total 4 or more -> Over 3.5 (4+ goals).
+      const finalTotal = finalSide(hsH, acH) + finalSide(asH, hcH);
+      if (finalTotal === 3) {
+        addWin(final3Over25, goals >= 3);
+      }
+      if (finalTotal >= 4) {
+        addWin(final4Over35, goals >= 4);
+      }
+      
       const sc1 = overScore(hs, hc, as, ac);
       const sc2 = overScore2(hs, hc, as, ac);
       addTo(s1, sc1, over);
@@ -484,7 +519,7 @@ export async function trackMessages(
         addTo(v1, rate * sc1, over);
         addTo(v2, rate * sc2, over);
       }
-
+      
       // OVER P: A = f (2 decimals), B = NeoSum.
       // P 80+ -> Over 3.5 and Over 2.5. P 70+ -> Over 2.5. P 70+ and f 4+ -> Over 3.5 and Over 2.5.
       const overP = pValue(fH / 100, newScore(hs, hc, as, ac));
@@ -501,7 +536,7 @@ export async function trackMessages(
           }
         }
       }
-
+      
       // f bands: 5+ (5.00 and above), 4+ (4.00 to 4.99), 3+ (3.00 to 3.99).
       if (fH >= 500) {
         f5.n++;
@@ -515,7 +550,7 @@ export async function trackMessages(
         if (goals >= 3) f3.o25++;
         if (goals >= 2) f3.o15++;
       }
-
+      
       // h list: f 3.00 or more and h 3.00 or more (the matches that made the football h list).
       if (fH >= 300) {
         const hH = hHundredths(fH, hcH, acH);
@@ -526,14 +561,14 @@ export async function trackMessages(
         }
       }
     });
-
+    
     if (matches === 0) {
       return {
         ok: true,
         messages: ['TRACKING - ' + name + '\n\nNo finished matches are tracked here yet. Matches appear after they are graded.'],
       };
     }
-
+    
     const out: string[] = [];
     out.push('TRACKING - ' + name);
     out.push('Matches tracked: ' + matches + (matches < SMALL_SAMPLE ? '  (small sample, under ' + SMALL_SAMPLE + ': averages can jump)' : ''));
@@ -584,6 +619,12 @@ export async function trackMessages(
     out.push('C 65+ and f 4+: ' + c65f4Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(c65f4Over35.won, c65f4Over35.n));
     out.push('');
+    out.push('FINAL (predicted score home:away, each side rounded to a whole number)');
+    out.push('Final total = 3: ' + final3Over25.n + ' matches');
+    out.push('  Over 2.5: ' + fpct(final3Over25.won, final3Over25.n));
+    out.push('Final total 4+: ' + final4Over35.n + ' matches');
+    out.push('  Over 3.5: ' + fpct(final4Over35.won, final4Over35.n));
+    out.push('');
     out.push('OVER 2.5 (3 or more goals)');
     out.push('Matches: ' + matches + ', went over ' + overCount + ' (' + Math.round((overCount * 100) / matches) + '%)');
     out.push(line('Score  ', s1, 'over', 'not over'));
@@ -623,6 +664,7 @@ export async function trackMessages(
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Won the match = that team scored more than its opponent (a draw counts as not winning).');
     out.push('NeoSum 4.5+ = Neo Home + Neo Away of 4.5 or more (4.5 included). NeoSum 4+ = 4 or more (4 included). f 4+ = f of 4.00 or more (4 included).');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
+    out.push('Final: each side = ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) of its two averages (home: scored and away conceded, away: scored and home conceded), rounded to the nearest whole number (0.5 goes up). Final total = home + away. Final total 4+ = 4 included.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals.');
     out.push('NeoSum groups overlap: a match with NeoSum 4.5+ is also counted in NeoSum 4+, and f 4+ with NeoSum 4+ is a part of NeoSum 4+. The two C groups can overlap each other and the f bands. OVER P groups overlap too: a match with P 80+ is also counted in P 70+.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
