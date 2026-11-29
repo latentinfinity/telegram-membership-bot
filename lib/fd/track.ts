@@ -48,6 +48,15 @@
 //   FINAL t: t = tH + tA (before the c factor and before rounding). Exact integer maths.
 //   t from 3 to 3.5 (both included) -> how often Over 2.5 (3+ goals).
 //   t above 3.5 (3.5 not included) -> how often Over 3.5 (4+ goals).
+//   RATE STUDY (independent: every match, not only RX 2+ matches):
+//   tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs + (1/40)*ac
+//   tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc
+//   Rate = tH / tA when tH > tA, else tA / tH (so the rate is 1 or more). The side with the
+//   bigger t is the predicted side. A match with a zero average (hs, hc, as or ac) has no
+//   result and is not counted. Exact integer maths (BigInt).
+//   Rate 1.6 or more (1.6 included) -> how often the predicted side won the match.
+//   Rate 2 or more (2 included) -> how often the predicted side won the match.
+//   Rate 1.1 or less (1.1 included) -> how often the match ended level (a draw).
 //   OVER: Score, Score 2, Value 1, Value 2 (rate x score); hit = 3 or more goals.
 //   OVER P: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac),
 //   Neo Away = (1/4)*max(as,hc) + (3/4)*min(as,hc), NeoSum = Neo Home + Neo Away.
@@ -178,6 +187,42 @@ function finalSide(xH: number, yH: number): number {
 // sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
 function finalT300(xH: number, yH: number): number {
   return Math.max(xH, yH) + 2 * Math.min(xH, yH);
+}
+
+// RATE STUDY, exact integer maths with BigInt, averages in hundredths.
+//   tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs + (1/40)*ac
+//   tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc
+// With every average in hundredths (1/hc = 100/hcH, hs = hsH/100):
+//   40*tH = 2700/hcH + 900/asH + (3*hsH + acH)/100 = nh / dh,
+//     nh = 270000*asH + 90000*hcH + (3*hsH + acH)*hcH*asH,  dh = 100*hcH*asH
+//   40*tA = 2700/acH + 900/hsH + (3*asH + hcH)/100 = na / da,
+//     na = 270000*hsH + 90000*acH + (3*asH + hcH)*acH*hsH,  da = 100*acH*hsH
+// tH / tA = (nh*da) / (na*dh). Rate = bigger t / smaller t (1 or more).
+// Rate >= 1.6 <=> 5*big >= 8*small. Rate >= 2 <=> big >= 2*small. Rate <= 1.1 <=> 10*big <= 11*small.
+// side = the side with the bigger t (Tie when both t are equal).
+// null when hs, hc, as or ac is 0 (a denominator would be 0).
+function studyRate(
+  hsH: number,
+  hcH: number,
+  asH: number,
+  acH: number
+): { side: 'Home' | 'Away' | 'Tie'; ge16: boolean; ge2: boolean; le11: boolean } | null {
+  if (hsH <= 0 || hcH <= 0 || asH <= 0 || acH <= 0) return null;
+  const B = (n: number) => BigInt(n);
+  const nh = B(270000) * B(asH) + B(90000) * B(hcH) + (B(3) * B(hsH) + B(acH)) * B(hcH) * B(asH);
+  const dh = B(100) * B(hcH) * B(asH);
+  const na = B(270000) * B(hsH) + B(90000) * B(acH) + (B(3) * B(asH) + B(hcH)) * B(acH) * B(hsH);
+  const da = B(100) * B(acH) * B(hsH);
+  const top = nh * da; // tH / tA = top / bot
+  const bot = na * dh;
+  const big = top > bot ? top : bot;
+  const small = top > bot ? bot : top;
+  return {
+    side: top > bot ? 'Home' : bot > top ? 'Away' : 'Tie',
+    ge16: B(5) * big >= B(8) * small,
+    ge2: big >= B(2) * small,
+    le11: B(10) * big <= B(11) * small,
+  };
 }
 
 // ── Copy graded matches into the permanent table ──────────────────────────
@@ -359,7 +404,7 @@ function fpct(hits: number, n: number): string {
   return n > 0 ? Math.round((hits * 100) / n) + '% (' + hits + ' of ' + n + ')' : '-';
 }
 
-// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C, Final and OVER P counters.
+// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C, Final, Rate study and OVER P counters.
 type WinCount = { n: number; won: number };
 const newWin = (): WinCount => ({ n: 0, won: 0 });
 function addWin(w: WinCount, won: boolean) {
@@ -418,6 +463,10 @@ export async function trackMessages(
     const final4Over35 = newWin(); // Final total 4+ -> Over 3.5 (4+ goals)
     const finalT3Over25 = newWin(); // Final t from 3 to 3.5 (both included) -> Over 2.5 (3+ goals)
     const finalT35Over35 = newWin(); // Final t above 3.5 -> Over 3.5 (4+ goals)
+    const rate16Win = newWin(); // Rate study: Rate 1.6+ -> the predicted side won
+    const rate2Win = newWin(); // Rate study: Rate 2+ -> the predicted side won
+    const rate11Draw = newWin(); // Rate study: Rate 1.1 or less -> ended level
+    let rateNoResult = 0; // matches with a zero average (no rate result)
     const pOver35 = newWin(); // P 80+ -> Over 3.5
     const p80Over25 = newWin(); // P 80+ -> Over 2.5
     const pOver25 = newWin(); // P 70+ -> Over 2.5
@@ -567,6 +616,18 @@ export async function trackMessages(
         addWin(finalT35Over35, goals >= 4);
       }
 
+      // RATE STUDY (independent, every match): Rate 1.6+ and Rate 2+ -> the predicted side (the side
+      // with the bigger t) won; Rate 1.1 or less -> ended level. A zero average = no result.
+      const sr = studyRate(hsH, hcH, asH, acH);
+      if (sr === null) {
+        rateNoResult++;
+      } else {
+        const predictedWon = sr.side === 'Home' ? homeWon : sr.side === 'Away' ? awayWon : false;
+        if (sr.ge16) addWin(rate16Win, predictedWon);
+        if (sr.ge2) addWin(rate2Win, predictedWon);
+        if (sr.le11) addWin(rate11Draw, rh === ra);
+      }
+
       const sc1 = overScore(hs, hc, as, ac);
       const sc2 = overScore2(hs, hc, as, ac);
       addTo(s1, sc1, over);
@@ -650,6 +711,15 @@ export async function trackMessages(
     out.push('Draw list matches: ' + drawMatches + ', ended level ' + drawHits + ' (' + (drawMatches > 0 ? Math.round((drawHits * 100) / drawMatches) + '%' : '-') + ')');
     out.push(line('Difference', drawAcc, 'draws', 'others'));
     out.push('');
+    out.push('RATE STUDY (independent: every match, not only RX 2+)');
+    out.push('Rate 1.6+ : ' + rate16Win.n + ' matches');
+    out.push('  Predicted side won: ' + fpct(rate16Win.won, rate16Win.n));
+    out.push('Rate 2+ : ' + rate2Win.n + ' matches');
+    out.push('  Predicted side won: ' + fpct(rate2Win.won, rate2Win.n));
+    out.push('Rate 1.1 or less: ' + rate11Draw.n + ' matches');
+    out.push('  Ended level (draw): ' + fpct(rate11Draw.won, rate11Draw.n));
+    if (rateNoResult > 0) out.push('No rate result (a zero average): ' + rateNoResult + ' matches');
+    out.push('');
     out.push('GG + OVER 2.5 (both teams scored and 3 or more goals)');
     out.push('GG + Over 2.5 list matches: ' + ggBoth.n);
     out.push('  GG + Over 2.5: ' + fpct(ggBoth.won, ggBoth.n));
@@ -723,6 +793,7 @@ export async function trackMessages(
     out.push('Lift = winners avg / (winners avg + others avg) x 100. 50 = no difference. Above 60 = the winners score clearly higher than the others.');
     out.push('Draw: a draw has a SMALL difference, so a lift below 50 is the good sign there.');
     out.push('⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
+    out.push('Rate study: tH = 27/40 x 1/hc + 9/40 x 1/as + 3/40 x hs + 1/40 x ac. tA = 27/40 x 1/ac + 9/40 x 1/hs + 3/40 x as + 1/40 x hc. Rate = the bigger of tH and tA divided by the smaller. The predicted side is the side with the bigger t. It covers every match, not only RX 2+, except matches with a zero average. Rate 1.6+, 2+ and 1.1 or less all include their own number. Rate 2+ is a part of Rate 1.6+. Predicted side won = that team scored more (a draw counts as not winning).');
     out.push('GG + Over 2.5 list = Neo Home 1.7+, Neo Away 1.7+ and NeoSum 3.5+. GG = both teams scored at least 1 goal.');
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Won the match = that team scored more than its opponent (a draw counts as not winning).');
     out.push('NeoSum 4.5+ = Neo Home + Neo Away of 4.5 or more (4.5 included). NeoSum 4+ = 4 or more (4 included). f 4+ = f of 4.00 or more (4 included).');
