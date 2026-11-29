@@ -39,11 +39,15 @@
 //   C > 60 <=> A*B > 2.25, C >= 65 <=> A*B >= 169/49.
 //   C > 60 (strictly greater) and f 3+ (f 3.00 or more) -> how often Over 2.5 (3+ goals).
 //   C >= 65 (65 included) and f 4+ (f 4.00 or more) -> how often Over 3.5 (4+ goals).
-//   FINAL (home:away): a predicted score. Home: tH = (1/3)*max(hs,ac) + (2/3)*min(hs,ac),
-//   c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole number (0.5 up).
-//   Away: the same with (as,hc). If max is 0 the side is 0. Exact integer maths.
+//   FINAL (home:away): a predicted score. Home: a = (1/3)*max(hs,ac), b = (2/3)*min(hs,ac),
+//   tH = a + b, c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole
+//   number (0.5 up). Away: the same with (as,hc): tA = a + b, away = d rounded. If max is 0 the
+//   side is 0. Exact integer maths.
 //   Final total (home + away) = 3 -> how often Over 2.5 (3+ goals).
 //   Final total (home + away) 4 or more (4 included) -> how often Over 3.5 (4+ goals).
+//   FINAL t: t = tH + tA (before the c factor and before rounding). Exact integer maths.
+//   t from 3 to 3.5 (both included) -> how often Over 2.5 (3+ goals).
+//   t above 3.5 (3.5 not included) -> how often Over 3.5 (4+ goals).
 //   OVER: Score, Score 2, Value 1, Value 2 (rate x score); hit = 3 or more goals.
 //   OVER P: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac),
 //   Neo Away = (1/4)*max(as,hc) + (3/4)*min(as,hc), NeoSum = Neo Home + Neo Away.
@@ -156,9 +160,10 @@ function cProduct700(hsH: number, hcH: number, asH: number, acH: number): number
 
 // FINAL, one side. xH and yH = the two averages of that side in hundredths
 // (home side: hs and ac, away side: as and hc).
-//   t = (1/3)*max + (2/3)*min, c = min/max, d = t*c, the side = d rounded to the nearest whole
-//   number (0.5 goes up). With M = max and m = min in hundredths: t = (M + 2m)/300 and c = m/M,
-//   so d = (M + 2m)*m / (300*M). Exact integer rounding half up. If max is 0 the side is 0.
+//   a = (1/3)*max, b = (2/3)*min, t = a + b, c = min/max, d = t*c, the side = d rounded to the
+//   nearest whole number (0.5 goes up). With M = max and m = min in hundredths: t = (M + 2m)/300
+//   and c = m/M, so d = (M + 2m)*m / (300*M). Exact integer rounding half up. If max is 0 the
+//   side is 0.
 function finalSide(xH: number, yH: number): number {
   const M = Math.max(xH, yH);
   const m = Math.min(xH, yH);
@@ -166,6 +171,13 @@ function finalSide(xH: number, yH: number): number {
   const num = (M + 2 * m) * m;
   const den = 300 * M;
   return Math.floor((2 * num + den) / (2 * den));
+}
+
+// FINAL t, one side, as an exact integer in 1/300: tH (or tA) = (M + 2m) / 300 with M = max and
+// m = min of the side's two averages in hundredths. The match t = tH + tA is the sum of the two
+// sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
+function finalT300(xH: number, yH: number): number {
+  return Math.max(xH, yH) + 2 * Math.min(xH, yH);
 }
 
 // ── Copy graded matches into the permanent table ──────────────────────────
@@ -404,6 +416,8 @@ export async function trackMessages(
     const c65f4Over35 = newWin(); // C >= 65 and f 4+ -> Over 3.5 (4+ goals)
     const final3Over25 = newWin(); // Final total = 3 -> Over 2.5 (3+ goals)
     const final4Over35 = newWin(); // Final total 4+ -> Over 3.5 (4+ goals)
+    const finalT3Over25 = newWin(); // Final t from 3 to 3.5 (both included) -> Over 2.5 (3+ goals)
+    const finalT35Over35 = newWin(); // Final t above 3.5 -> Over 3.5 (4+ goals)
     const pOver35 = newWin(); // P 80+ -> Over 3.5
     const p80Over25 = newWin(); // P 80+ -> Over 2.5
     const pOver25 = newWin(); // P 70+ -> Over 2.5
@@ -543,6 +557,16 @@ export async function trackMessages(
         addWin(final4Over35, goals >= 4);
       }
 
+      // FINAL t = tH + tA, exact in 1/300: 3 = 900, 3.5 = 1050.
+      // t from 3 to 3.5 (both included) -> Over 2.5. t above 3.5 -> Over 3.5.
+      const finalT = finalT300(hsH, acH) + finalT300(asH, hcH);
+      if (finalT >= 900 && finalT <= 1050) {
+        addWin(finalT3Over25, goals >= 3);
+      }
+      if (finalT > 1050) {
+        addWin(finalT35Over35, goals >= 4);
+      }
+
       const sc1 = overScore(hs, hc, as, ac);
       const sc2 = overScore2(hs, hc, as, ac);
       addTo(s1, sc1, over);
@@ -658,6 +682,12 @@ export async function trackMessages(
     out.push('Final total 4+: ' + final4Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(final4Over35.won, final4Over35.n));
     out.push('');
+    out.push('FINAL t (t = tH + tA, before the c factor and before rounding)');
+    out.push('t from 3 to 3.5 (both included): ' + finalT3Over25.n + ' matches');
+    out.push('  Over 2.5: ' + fpct(finalT3Over25.won, finalT3Over25.n));
+    out.push('t above 3.5: ' + finalT35Over35.n + ' matches');
+    out.push('  Over 3.5: ' + fpct(finalT35Over35.won, finalT35Over35.n));
+    out.push('');
     out.push('OVER 2.5 (3 or more goals)');
     out.push('Matches: ' + matches + ', went over ' + overCount + ' (' + Math.round((overCount * 100) / matches) + '%)');
     out.push(line('Score  ', s1, 'over', 'not over'));
@@ -697,9 +727,9 @@ export async function trackMessages(
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Won the match = that team scored more than its opponent (a draw counts as not winning).');
     out.push('NeoSum 4.5+ = Neo Home + Neo Away of 4.5 or more (4.5 included). NeoSum 4+ = 4 or more (4 included). f 4+ = f of 4.00 or more (4 included).');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
-    out.push('Final: each side = ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) of its two averages (home: scored and away conceded, away: scored and home conceded), rounded to the nearest whole number (0.5 goes up). Final total = home + away. Final total 4+ = 4 included.');
+    out.push('Final: each side = ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) of its two averages (home: scored and away conceded, away: scored and home conceded), rounded to the nearest whole number (0.5 goes up). Final total = home + away. Final total 4+ = 4 included. Final t = tH + tA, where tH and tA are the (1/3 x bigger + 2/3 x smaller) parts of the two sides; t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals.');
-    out.push('NeoSum groups overlap: a match with NeoSum 4.5+ is also counted in NeoSum 4+, and f 4+ with NeoSum 4+ is a part of NeoSum 4+. The two C groups can overlap each other and the f bands. OVER P groups overlap too: a match with P 80+ is also counted in P 70+.');
+    out.push('NeoSum groups overlap: a match with NeoSum 4.5+ is also counted in NeoSum 4+, and f 4+ with NeoSum 4+ is a part of NeoSum 4+. The two C groups can overlap each other and the f bands. The Final total groups and the Final t groups overlap each other. OVER P groups overlap too: a match with P 80+ is also counted in P 70+.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
     // Telegram refuses a message over 4096 characters: send the text as several messages.
     return { ok: true, messages: splitForTelegram(out.join('\n')) };
