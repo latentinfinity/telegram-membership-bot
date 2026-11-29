@@ -31,10 +31,15 @@
 //   between 0.0 and 0.2, both ends included (exact integer maths). Closest first. A match gets
 //   a tick only when BOTH the main D and D2 are between 0 and 0.2 (included). Each match shows
 //   the tag (main stronger, supporting stronger), e.g. (Home, Away).
-// GG + OVER 2.5 section (football only, after DRAW, before the OVER RANKING): a match qualifies
+// GG + OVER 2.5 section (football only, after DRAW): a match qualifies
 //   when Neo Home is 1.7 or more, Neo Away is 1.7 or more, and NeoSum (Neo Home + Neo Away)
 //   is 3.5 or more (each number included, exact integer maths). Ranked by NeoSum, highest
 //   first. The number in brackets is NeoSum.
+// TEAM OVER 1.5 section (football only, after GG + OVER 2.5, before the OVER RANKING): every side
+//   whose Neo is 2 or more (2 included, exact integer maths) qualifies: the home team when Neo Home
+//   is 2 or more, the away team when Neo Away is 2 or more. Both teams of one match can qualify.
+//   Formatted like the WIN list: team name and its Neo (3 decimals), then Home vs / Away at, then
+//   the date or league. One list, highest Neo first. All qualifying sides are shown.
 // SCORE 2 = min(hs,ac)/(1+max(hs,ac)) + min(as,hc)/(1+max(as,hc)). Its home part and away part
 //   give X:Y: X = home part * hs, Y = away part * as, each rounded half up (0.5 up).
 // f = Score 2 * total scored (t = hs + as), rounded to 2 decimals.
@@ -72,7 +77,7 @@
 // BASKETBALL (pasted matches only): the word Basketball on the first line of the paste marks
 //   every match in it as basketball (the stored league starts with "Basketball"). Basketball
 //   gets the same WIN ranking and RX 2+ (with the D2 tick, the X:Y star, the 💥 and the heart),
-//   NO Draw, NO GG + Over 2.5, NO P+Q h lists, and its Over lists.
+//   NO Draw, NO GG + Over 2.5, NO Team Over 1.5, NO P+Q h lists, and its Over lists.
 // Part 1: one competition's stored pending matches (fd_fixtures). Football only.
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
@@ -133,7 +138,7 @@ export function newScore(hs: number, hc: number, as: number, ac: number): number
 
 // The two Neo parts as exact integers in 1/400, with the averages in hundredths.
 //   Neo Home (in 1/400) = max(hsH,acH) + 3*min(hsH,acH); Neo Away = max(asH,hcH) + 3*min(asH,hcH).
-//   So 1.7 = 680, 3.5 = 1400, 4.5 = 1800 (NeoSum = home + away).
+//   So 1.7 = 680, 2 = 800, 3.5 = 1400, 4.5 = 1800 (NeoSum = home + away).
 export function neoParts400(hsH: number, hcH: number, asH: number, acH: number): { home: number; away: number } {
   return {
     home: Math.max(hsH, acH) + 3 * Math.min(hsH, acH),
@@ -313,6 +318,13 @@ type GgEntry = {
   home: number; // Neo Home
   away: number; // Neo Away
   sum: number; // NeoSum
+  extra: string;
+  order: number;
+};
+type TeamOverItem = {
+  team: string;
+  neo: number; // the team's Neo (Neo Home for the home team, Neo Away for the away team)
+  line: string;
   extra: string;
   order: number;
 };
@@ -500,6 +512,19 @@ function ggMessages(title: string, items: GgEntry[]): string[] {
       i + 1 + ') ' + g.label + ' (' + g.sum.toFixed(2) + ')' +
       '\nHome ' + g.home.toFixed(2) + ' | Away ' + g.away.toFixed(2) +
       (g.extra ? '\n' + g.extra : '')
+  );
+  return pack(header, entries, '');
+}
+
+// The TEAM OVER 1.5 section (football only): every side whose Neo is 2 or more, one list,
+// highest Neo first. Formatted like the WIN list: team name and its Neo (3 decimals),
+// then Home vs / Away at, then the date or league.
+function teamOverMessages(title: string, items: TeamOverItem[]): string[] {
+  const header = 'TEAM OVER 1.5 - ' + title + ' (' + items.length + ')';
+  if (items.length === 0) return [header + '\nNone'];
+  const sorted = items.slice().sort((a, b) => b.neo - a.neo || a.order - b.order);
+  const entries = sorted.map(
+    (t, i) => i + 1 + ') ' + t.team + '   ' + t.neo.toFixed(3) + '\n' + t.line + (t.extra ? '\n' + t.extra : '')
   );
   return pack(header, entries, '');
 }
@@ -739,6 +764,7 @@ export async function rankCompetition(
     const rxItems: RxItem[] = [];
     const draws: DrawEntry[] = [];
     const ggItems: GgEntry[] = [];
+    const teamOvers: TeamOverItem[] = [];
     const overs: OverItem[] = [];
     const notRanked: string[] = [];
     rows.forEach((r, i) => {
@@ -811,6 +837,14 @@ export async function rankCompetition(
           order: i,
         });
       }
+      // TEAM OVER 1.5: a team whose Neo is 2 or more (800 or more in 1/400, exact).
+      const neo = neoParts400(hsH, hcH, asH, acH);
+      if (neo.home >= 800) {
+        teamOvers.push({ team: r.home_name, neo: neo.home / 400, line: 'Home vs ' + r.away_name, extra: when, order: i * 2 });
+      }
+      if (neo.away >= 800) {
+        teamOvers.push({ team: r.away_name, neo: neo.away / 400, line: 'Away at ' + r.home_name, extra: when, order: i * 2 + 1 });
+      }
       const fH = fHundredths(hs, hc, as, ac);
       overs.push({
         name: r.home_name + ' - ' + r.away_name,
@@ -840,6 +874,7 @@ export async function rankCompetition(
       .concat(rxMessages(name, rxItems))
       .concat(drawMessages(name, draws))
       .concat(ggMessages(name, ggItems))
+      .concat(teamOverMessages(name, teamOvers))
       .concat(overMessages(name, overs));
     return { ok: true, messages };
   } catch (e) {
@@ -872,6 +907,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
   const rxItems: RxItem[] = [];
   const draws: DrawEntry[] = [];
   const ggItems: GgEntry[] = [];
+  const teamOvers: TeamOverItem[] = [];
   const overs: OverItem[] = [];
   const unreadable: string[] = [];
   rows.forEach((r, i) => {
@@ -946,6 +982,16 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
         order: i,
       });
     }
+    // TEAM OVER 1.5 (football only): a team whose Neo is 2 or more (800 or more in 1/400, exact).
+    if (!basketball) {
+      const neo = neoParts400(hsH, hcH, asH, acH);
+      if (neo.home >= 800) {
+        teamOvers.push({ team: homeName, neo: neo.home / 400, line: 'Home vs ' + awayName, extra: league, order: i * 2 });
+      }
+      if (neo.away >= 800) {
+        teamOvers.push({ team: awayName, neo: neo.away / 400, line: 'Away at ' + homeName, extra: league, order: i * 2 + 1 });
+      }
+    }
     const fH = fHundredths(hs, hc, as, ac);
     overs.push({
       name: r.name,
@@ -981,6 +1027,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
     out = out
       .concat(drawMessages(label, draws))
       .concat(ggMessages(label, ggItems))
+      .concat(teamOverMessages(label, teamOvers))
       .concat(overMessages(label, overs));
   }
   return out;

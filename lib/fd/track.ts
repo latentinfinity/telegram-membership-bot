@@ -20,6 +20,10 @@
 //   Home 1.7+, Neo Away 1.7+, NeoSum 3.5+). Hit = both teams scored (1+ goal each) AND 3 or more
 //   goals. Also reports, for the same matches, how often both teams scored (GG alone) and how
 //   often they went Over 2.5 alone.
+//   TEAM OVER 1.5: every side in the ranking's Team Over 1.5 section (the team's Neo is 2 or more,
+//   2 included, exact integer maths via neoParts400: Neo Home for the home team, Neo Away for the
+//   away team; both teams of one match can qualify). Hit = that team scored 2 or more goals.
+//   Reports the number of sides and the percentage that scored 2+.
 //   NEOSUM 4.5+: matches with NeoSum (Neo Home + Neo Away) of 4.5 or more (4.5 included, exact
 //   integer maths via neoParts400). Reports how often they produced Over 3.5 (4+ goals).
 //   NEOSUM 4+: matches with NeoSum of 4 or more (4 included, exact integer maths).
@@ -96,7 +100,7 @@ function pValue(a: number, b: number): number | null {
 }
 
 // C: A = (6/7)*min(ac,hc) + (1/7)*max(ac,hc), B = (6/7)*min(as,hs) + (1/7)*max(as,hs).
-// Returns A*7 and B*7 in hundredths (so in 1/700 units), exact integers.
+// Returns A*7 times B*7 with the averages in hundredths, exact integers.
 //   aH7 = 6*min(acH,hcH) + max(acH,hcH),  bH7 = 6*min(asH,hsH) + max(asH,hsH).
 // A*B = aH7*bH7 / 490000. C = 100*sqrt(A*B)/(1+sqrt(A*B)) is above 60 exactly when A*B > 2.25,
 // that is aH7*bH7 > 1,102,500, and is 65 or more exactly when A*B >= 169/49, that is
@@ -286,7 +290,7 @@ function fpct(hits: number, n: number): string {
   return n > 0 ? Math.round((hits * 100) / n) + '% (' + hits + ' of ' + n + ')' : '-';
 }
 
-// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, NeoSum, C and OVER P counters.
+// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C and OVER P counters.
 type WinCount = { n: number; won: number };
 const newWin = (): WinCount => ({ n: 0, won: 0 });
 function addWin(w: WinCount, won: boolean) {
@@ -333,6 +337,7 @@ export async function trackMessages(
     const ggBoth = newWin(); // GG + Over 2.5 list: both teams scored AND 3+ goals
     const ggOnly = newWin(); // same matches: both teams scored
     const ggOver25 = newWin(); // same matches: 3+ goals
+    const teamOver15 = newWin(); // Team Over 1.5 sides (team Neo 2+): the team scored 2+ goals
     const neoSum45Over35 = newWin(); // NeoSum 4.5+ -> Over 3.5 (4+ goals)
     const neoSum4Over25 = newWin(); // NeoSum 4+ -> Over 2.5 (3+ goals)
     const fNeo4Over35 = newWin(); // f 4+ AND NeoSum 4+ -> Over 3.5 (4+ goals)
@@ -428,10 +433,16 @@ export async function trackMessages(
 
       const fH = fHundredths(hs, hc, as, ac);
 
+      // Neo parts in 1/400 (exact integers). 2 = 800, 4 = 1600, 4.5 = 1800.
+      const neo = neoParts400(hsH, hcH, asH, acH);
+
+      // TEAM OVER 1.5: a team whose Neo is 2 or more (800 or more). Hit = that team scored 2+ goals.
+      if (neo.home >= 800) addWin(teamOver15, rh >= 2);
+      if (neo.away >= 800) addWin(teamOver15, ra >= 2);
+
       // NEOSUM: NeoSum in 1/400 (exact integers). 4.5 = 1800, 4 = 1600, both included.
       // NeoSum 4.5+ -> Over 3.5 (4+ goals). NeoSum 4+ -> Over 2.5 (3+ goals).
       // f 4+ (fH 400 or more) AND NeoSum 4+ -> Over 3.5 and Over 2.5.
-      const neo = neoParts400(hsH, hcH, asH, acH);
       const neoSum400 = neo.home + neo.away;
       if (neoSum400 >= 1800) {
         addWin(neoSum45Over35, goals >= 4);
@@ -543,6 +554,10 @@ export async function trackMessages(
     out.push('  GG alone (both scored): ' + fpct(ggOnly.won, ggOnly.n));
     out.push('  Over 2.5 alone: ' + fpct(ggOver25.won, ggOver25.n));
     out.push('');
+    out.push('TEAM OVER 1.5 (the team Neo is 2 or more; hit = that team scored 2 or more goals)');
+    out.push('Team Over 1.5 sides: ' + teamOver15.n);
+    out.push('  Scored 2+: ' + fpct(teamOver15.won, teamOver15.n));
+    out.push('');
     out.push('NEOSUM (NeoSum = Neo Home + Neo Away)');
     out.push('NeoSum 4.5+ : ' + neoSum45Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(neoSum45Over35.won, neoSum45Over35.n));
@@ -594,6 +609,7 @@ export async function trackMessages(
     out.push('Draw: a draw has a SMALL difference, so a lift below 50 is the good sign there.');
     out.push('⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
     out.push('GG + Over 2.5 list = Neo Home 1.7+, Neo Away 1.7+ and NeoSum 3.5+. GG = both teams scored at least 1 goal.');
+    out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals.');
     out.push('NeoSum 4.5+ = Neo Home + Neo Away of 4.5 or more (4.5 included). NeoSum 4+ = 4 or more (4 included). f 4+ = f of 4.00 or more (4 included).');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals.');
