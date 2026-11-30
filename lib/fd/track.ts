@@ -1,102 +1,47 @@
-// lib/fd/track.ts - Tracking: average ranking numbers of what came true, and the lift against the rest.
+// lib/fd/track.ts - Tracking: how often the ranking signals came true.
 // League matches only (pasted matches have no results). Read only, except copyTracked().
 //   copyTracked(): copies newly graded fd_fixtures rows into fd_track (permanent: only the
 //   four averages and the real score), so the 30-day cleanup never loses them.
 //   OUTPUT SIZE: Telegram refuses a message over 4096 characters, so the tracking text is split
 //   into several messages (splitForTelegram), cut only at blank lines, each under 3500 characters.
-//   BASELINE: every tracked match: home win, draw, away win, GG (both scored), Over 1.5, Over 2.5
-//   and Over 3.5 percentages, to judge every other group against.
-//   WIN: every side's main point; won = that team scored more. RX 2+ sides: rx value.
-//   STAR: RX 2+ sides whose X:Y number (Score 2 x average scored, rounded half up) was bigger than
-//   the opponent's. Reports how often star sides won, against RX sides without a star.
-//   HEART: RX 2+ sides whose T (trust) was 60 or more (60 included), the same rule as the ranking
-//   list. Reports how often heart sides won, how often sides with BOTH star and heart won, and
-//   sides without a heart for comparison (including sides with no heart result).
-//   BOOM (💥): RX 2+ sides whose Neo rate was 2 or more (2 included), the same rule as the
-//   ranking list (boomQualifies). Home side: Neo Home / Neo Away. Away side:
-//   Neo Away / Neo Home. Reports how often 💥 sides won (the accuracy), and how often
-//   sides with star, heart AND 💥 together won.
-//   TRUST: tracked on its own, not decided by the star or the heart. Every RX 2+ side that has a
-//   heart rate gets T (trustT from rx and the heart rate). Reports how often the sides with
-//   T of 60 or more (60 included) won.
-//   SYMBOLS OUTSIDE RX (independent study, like the rate study): the same symbol rules applied to
-//   EVERY side (990 sides for 495 matches), not only RX 2+ sides. Each symbol reports "All sides"
-//   and "Outside RX 2+" (the sides that are not RX 2+ sides). Won = that team scored more.
-//   ⭐ = the side's X:Y number is bigger than its opponent's.
-//   💥 = the side's Neo rate (its Neo / the opponent's Neo) is 2 or more.
-//   ❤️ = T is 60 or more, with a = the side's rx (its point / the opponent's point, any value) and
-//        b = the side's heart rate. A side with no heart result or no rx is not counted.
-//   ✅ = D2 is 3 or more (D2 is one number for the match). Two readings are tracked:
-//        main side = the side with the bigger main point (the side that gets ✅ in the RX list);
-//        supporting side = the side with the bigger supporting number (X for home, Y for away).
-//   DRAW: matches in the Draw list, difference |Home point - Away point|; hit = ended level.
-//   GG + OVER 2.5: matches in the GG + Over 2.5 list of the ranking (ggOverQualifies: Neo
-//   Home 1.7+, Neo Away 1.7+, NeoSum 3.5+). Hit = both teams scored (1+ goal each) AND 3 or more
-//   goals. Also reports, for the same matches, how often both teams scored (GG alone) and how
-//   often they went Over 2.5 alone.
-//   TEAM OVER 1.5: every side in the ranking's Team Over 1.5 section (the team's Neo is 2 or more,
-//   2 included, exact integer maths via neoParts400: Neo Home for the home team, Neo Away for the
-//   away team; both teams of one match can qualify). Reports the number of sides, the percentage
-//   that scored 2 or more goals, and the percentage that won the actual match (the team scored
-//   more than its opponent; a draw counts as not winning).
-//   NEOSUM 4.5+: matches with NeoSum (Neo Home + Neo Away) of 4.5 or more (4.5 included, exact
-//   integer maths via neoParts400). Reports how often they produced Over 3.5 (4+ goals).
-//   NEOSUM 4+: matches with NeoSum of 4 or more (4 included, exact integer maths).
-//   Reports how often they produced Over 2.5 (3+ goals).
-//   f 4+ AND NEOSUM 4+: matches where BOTH f is 4.00 or more (4 included) AND NeoSum is 4 or
-//   more (4 included). Reports how often they produced Over 3.5 (4+ goals) and Over 2.5
-//   (3+ goals).
+//   BASELINE: every tracked match: home win, draw, away win, GG, Over 1.5, Over 2.5, Over 3.5 and
+//   the share of sides that scored 2+ goals. Every other group is judged against these.
+//   WIN: a side wins when its team scored more (a draw is not a win).
+//   RX 2+ sides (the ranking's RX list) with the symbols of the ranking:
+//     ✅ D2 >= 3, ⭐ the side's X:Y number is bigger than its opponent's,
+//     ❤️ T >= 60 (T from rx and the heart rate), 💥 the Neo rate is 2 or more.
+//   RX 2+ BY NUMBER OF SYMBOLS: how many of the four symbols an RX 2+ side has (0 to 4) and how
+//   often those sides won.
+//   RX 2+ BY RX SIZE: rx from 2 to 3, 3 to 4 and 4 or more, each split by with / without ❤️,
+//   to test whether ❤️ is only a big rx.
+//   SYMBOLS OUTSIDE RX (independent study): ⭐, 💥, ❤️ and ✅ applied to EVERY side. Each symbol
+//   reports "All sides" and "Outside RX 2+". For ✅ the side is the one with the bigger main point.
+//   DRAW: matches in the Draw list; hit = ended level.
+//   RATE STUDY (independent: every match): tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs +
+//   (1/40)*ac, tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc. Rate = bigger t /
+//   smaller t. The side with the bigger t is the predicted side. Rate 1.6+ and Rate 2+ (own
+//   number included) -> how often the predicted side won, split inside / outside RX 2+. A match
+//   with a zero average has no result. Exact integer maths (BigInt).
+//   TEAM OVER 1.5: every side whose own Neo is 2 or more (2 included): the percentage that scored
+//   2+ goals and the percentage that won the match.
 //   C: A = (6/7)*min(ac,hc) + (1/7)*max(ac,hc), B = (6/7)*min(as,hs) + (1/7)*max(as,hs),
-//   C = 100 * sqrt(A*B) / (1 + sqrt(A*B)). Exact integer maths (A and B in 1/700 units):
-//   C > 60 <=> A*B > 2.25, C >= 65 <=> A*B >= 169/49.
-//   C > 60 (strictly greater) and f 3+ (f 3.00 or more) -> how often Over 2.5 (3+ goals).
-//   C >= 65 (65 included) and f 4+ (f 4.00 or more) -> how often Over 3.5 (4+ goals).
-//   FINAL (home:away): a predicted score. Home: a = (1/3)*max(hs,ac), b = (2/3)*min(hs,ac),
-//   tH = a + b, c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole
-//   number (0.5 up). Away: the same with (as,hc): tA = a + b, away = d rounded. If max is 0 the
-//   side is 0. Exact integer maths.
-//   Final total (home + away) = 3 -> how often Over 2.5 (3+ goals).
-//   Final total (home + away) 4 or more (4 included) -> how often Over 3.5 (4+ goals).
-//   FINAL t: t = tH + tA (before the c factor and before rounding). Exact integer maths.
-//   t from 3 to 3.5 (both included) -> how often Over 2.5 (3+ goals).
-//   t above 3.5 (3.5 not included) -> how often Over 3.5 (4+ goals).
-//   RATE STUDY (independent: every match, not only RX 2+ matches):
-//   tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs + (1/40)*ac
-//   tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc
-//   Rate = tH / tA when tH > tA, else tA / tH (so the rate is 1 or more). The side with the
-//   bigger t is the predicted side. A match with a zero average (hs, hc, as or ac) has no
-//   result and is not counted. Exact integer maths (BigInt).
-//   Rate 1.6 or more (1.6 included) -> how often the predicted side won the match.
-//   Rate 2 or more (2 included) -> how often the predicted side won the match.
-//   Rate 1.1 or less (1.1 included) -> how often the match ended level (a draw).
-//   OVER: Score, Score 2, Value 1, Value 2 (rate x score); hit = 3 or more goals.
-//   OVER P: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac),
-//   Neo Away = (1/4)*max(as,hc) + (3/4)*min(as,hc), NeoSum = Neo Home + Neo Away.
-//   A = f (2 decimals), B = NeoSum,
-//   P = 100 * sqrt(A*B) / (1 + sqrt(A*B)). Tracked only.
-//   P 80+ -> how often Over 3.5 (4+ goals) and how often Over 2.5 (3+ goals).
-//   P 70+ -> how often Over 2.5 (3+ goals).
-//   P 70+ and f 4+ (f 4.00 or more) -> how often Over 3.5 and Over 2.5.
-//   P 80+ AND f 4+ (both, 80 and 4.00 included): how often Over 3.5 and Over 2.5. The two real goal
-//   signals together.
-//   Each threshold includes its own number.
-//   LIFT = Main / (Main + Others) x 100, where Main = average of the ones that came true and
-//   Others = average of the rest. 50 = no difference.
-//   f BANDS: f = Score 2 x total scored (2 decimals). Band 3+ = 3.00 to 3.99, 4+ = 4.00 to 4.99,
-//   5+ = 5.00 and above. Reports how often each band produced Over 1.5 (2+ goals),
-//   Over 2.5 (3+ goals) and Over 3.5 (4+ goals).
-//   h LIST: matches that made the football h list (f 3.00 or more and h 3.00 or more, h = f x g).
-//   Reports how often they produced Over 2.5 (3+ goals) and Over 3.5 (4+ goals).
+//   C = 100 * sqrt(A*B) / (1 + sqrt(A*B)). C > 60 and f 3+ -> Over 2.5. C >= 65 and f 4+ -> Over 3.5.
+//   FINAL t: t = tH + tA with tH = (1/3)*max(hs,ac) + (2/3)*min(hs,ac) and tA the same with
+//   (as,hc). t from 3 to 3.5 (both included) -> Over 2.5. t above 3.5 -> Over 3.5.
+//   OVER P: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac), Neo Away = (1/4)*max(as,hc) +
+//   (3/4)*min(as,hc), NeoSum = Neo Home + Neo Away, f = Score 2 x total scored (2 decimals),
+//   P = 100 * sqrt(f*NeoSum) / (1 + sqrt(f*NeoSum)). P 80+ -> Over 3.5 and Over 2.5.
+//   f 4+ BY P TIER: matches with f 4.00 or more split by P (below 80, 80+, 83+, 85+, 90+):
+//   Over 3.5 and Over 2.5 (the tiers from 80 up overlap).
+//   f BANDS: f 3+ = 3.00 to 3.99, f 4+ = 4.00 to 4.99, f 5+ = 5.00 and above.
+//   h LIST: matches that made the football h list (f 3.00 or more and h 3.00 or more).
+//   Every threshold includes its own number. A group under about 60 matches can swing by 12 points.
 import { createAdminClient } from '@/lib/supabase/admin';
 import {
   homePoint,
   awayPoint,
-  overScore,
-  overScore2,
-  overRate,
   rxQualifies,
   boomQualifies,
-  ggOverQualifies,
   neoParts400,
   isDraw,
   fHundredths,
@@ -181,24 +126,9 @@ function cProduct700(hsH: number, hcH: number, asH: number, acH: number): number
   return aH7 * bH7;
 }
 
-// FINAL, one side. xH and yH = the two averages of that side in hundredths
-// (home side: hs and ac, away side: as and hc).
-//   a = (1/3)*max, b = (2/3)*min, t = a + b, c = min/max, d = t*c, the side = d rounded to the
-//   nearest whole number (0.5 goes up). With M = max and m = min in hundredths: t = (M + 2m)/300
-//   and c = m/M, so d = (M + 2m)*m / (300*M). Exact integer rounding half up. If max is 0 the
-//   side is 0.
-function finalSide(xH: number, yH: number): number {
-  const M = Math.max(xH, yH);
-  const m = Math.min(xH, yH);
-  if (M <= 0) return 0;
-  const num = (M + 2 * m) * m;
-  const den = 300 * M;
-  return Math.floor((2 * num + den) / (2 * den));
-}
-
 // FINAL t, one side, as an exact integer in 1/300: tH (or tA) = (M + 2m) / 300 with M = max and
-// m = min of the side's two averages in hundredths. The match t = tH + tA is the sum of the two
-// sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
+// m = min of the side's two averages in hundredths (home side: hs and ac, away side: as and hc).
+// The match t = tH + tA is the sum of the two sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
 function finalT300(xH: number, yH: number): number {
   return Math.max(xH, yH) + 2 * Math.min(xH, yH);
 }
@@ -212,7 +142,7 @@ function finalT300(xH: number, yH: number): number {
 //   40*tA = 2700/acH + 900/hsH + (3*asH + hcH)/100 = na / da,
 //     na = 270000*hsH + 90000*acH + (3*asH + hcH)*acH*hsH,  da = 100*acH*hsH
 // tH / tA = (nh*da) / (na*dh). Rate = bigger t / smaller t (1 or more).
-// Rate >= 1.6 <=> 5*big >= 8*small. Rate >= 2 <=> big >= 2*small. Rate <= 1.1 <=> 10*big <= 11*small.
+// Rate >= 1.6 <=> 5*big >= 8*small. Rate >= 2 <=> big >= 2*small.
 // side = the side with the bigger t (Tie when both t are equal).
 // null when hs, hc, as or ac is 0 (a denominator would be 0).
 function studyRate(
@@ -220,7 +150,7 @@ function studyRate(
   hcH: number,
   asH: number,
   acH: number
-): { side: 'Home' | 'Away' | 'Tie'; ge16: boolean; ge2: boolean; le11: boolean } | null {
+): { side: 'Home' | 'Away' | 'Tie'; ge16: boolean; ge2: boolean } | null {
   if (hsH <= 0 || hcH <= 0 || asH <= 0 || acH <= 0) return null;
   const B = (n: number) => BigInt(n);
   const nh = B(270000) * B(asH) + B(90000) * B(hcH) + (B(3) * B(hsH) + B(acH)) * B(hcH) * B(asH);
@@ -235,27 +165,21 @@ function studyRate(
     side: top > bot ? 'Home' : bot > top ? 'Away' : 'Tie',
     ge16: B(5) * big >= B(8) * small,
     ge2: big >= B(2) * small,
-    le11: B(10) * big <= B(11) * small,
   };
 }
 
 // ✅ test (same rule as the ranking list), exact integer maths, averages in hundredths.
 //   X = hs/hc + ac/as = N / (hc*as),  Y = as/ac + hc/hs = N / (ac*hs),  N = hs*as + ac*hc
-//   D2 = |X - Y|. big = D2 >= 3. stronger = Home when X > Y (ac*hs > hc*as), else Away.
+//   D2 = |X - Y|. big = D2 >= 3.
 //   null when hs, hc, as or ac is 0 (no supporting result).
-function d2Info(
-  hsH: number,
-  hcH: number,
-  asH: number,
-  acH: number
-): { big: boolean; stronger: 'Home' | 'Away' } | null {
+function d2Info(hsH: number, hcH: number, asH: number, acH: number): { big: boolean } | null {
   if (hsH <= 0 || hcH <= 0 || asH <= 0 || acH <= 0) return null;
   const B = (n: number) => BigInt(n);
   const n = B(hsH) * B(asH) + B(acH) * B(hcH);
   const diff = B(acH) * B(hsH) - B(hcH) * B(asH);
   const absDiff = diff < B(0) ? -diff : diff;
   const den = B(hcH) * B(asH) * B(acH) * B(hsH);
-  return { big: n * absDiff >= B(3) * den, stronger: diff > B(0) ? 'Home' : 'Away' };
+  return { big: n * absDiff >= B(3) * den };
 }
 
 // True when the main formula favours the home side (Home point > Away point), exact, same
@@ -448,8 +372,14 @@ const newBand = (): FBand => ({ n: 0, o15: 0, o25: 0, o35: 0 });
 function fpct(hits: number, n: number): string {
   return n > 0 ? Math.round((hits * 100) / n) + '% (' + hits + ' of ' + n + ')' : '-';
 }
+// Adds one match to a goal band (Over 2.5 and Over 3.5 only).
+function addGoals(b: FBand, goals: number) {
+  b.n++;
+  if (goals >= 3) b.o25++;
+  if (goals >= 4) b.o35++;
+}
 
-// Win counter for RX sides (star, heart, both, none, trust, boom). Also used for the GG, Team Over 1.5, NeoSum, C, Final, Rate study and OVER P counters.
+// Win counter. Used for the RX symbol, Team Over 1.5, C, Final t and OVER P counters.
 type WinCount = { n: number; won: number };
 const newWin = (): WinCount => ({ n: 0, won: 0 });
 function addWin(w: WinCount, won: boolean) {
@@ -457,7 +387,7 @@ function addWin(w: WinCount, won: boolean) {
   if (won) w.won++;
 }
 
-// A symbol counted on every side (all) and on the sides outside RX 2+ (out).
+// A symbol (or the predicted side) counted on every side (all) and on the sides outside RX 2+ (out).
 type Sym = { all: WinCount; out: WinCount };
 const newSym = (): Sym => ({ all: newWin(), out: newWin() });
 function addSym(s: Sym, won: boolean, inRx: boolean) {
@@ -470,6 +400,21 @@ function symLines(label: string, s: Sym): string[] {
     '  All sides: ' + s.all.n + ' sides, won ' + fpct(s.all.won, s.all.n),
     '  Outside RX 2+: ' + s.out.n + ' sides, won ' + fpct(s.out.won, s.out.n),
   ];
+}
+// Rate study lines: all matches, inside RX 2+ (all minus outside) and outside RX 2+.
+function rateLines(label: string, s: Sym): string[] {
+  const inN = s.all.n - s.out.n;
+  const inW = s.all.won - s.out.won;
+  return [
+    label + ': ' + s.all.n + ' matches',
+    '  Predicted side won: ' + fpct(s.all.won, s.all.n),
+    '  Predicted side is an RX 2+ side: ' + inN + ' matches, won ' + fpct(inW, inN),
+    '  Predicted side outside RX 2+: ' + s.out.n + ' matches, won ' + fpct(s.out.won, s.out.n),
+  ];
+}
+// One f 4+ by P tier line.
+function tierLine(label: string, b: FBand): string {
+  return label + ': ' + b.n + ' matches | Over 3.5 ' + fpct(b.o35, b.n) + ' | Over 2.5 ' + fpct(b.o25, b.n);
 }
 
 export async function trackMessages(
@@ -492,59 +437,44 @@ export async function trackMessages(
     const winAcc = newAcc();
     const rxAcc = newAcc();
     const drawAcc = newAcc();
-    const s1 = newAcc();
-    const s2 = newAcc();
-    const v1 = newAcc();
-    const v2 = newAcc();
     const f3 = newBand();
     const f4 = newBand();
     const f5 = newBand();
     const hBand = newBand();
-    const starSides = newWin();
-    const noStarSides = newWin();
-    const heartSides = newWin();
-    const noHeartSides = newWin();
-    const starHeartSides = newWin();
+    const starSides = newWin(); // RX 2+ sides with ⭐
+    const heartSides = newWin(); // RX 2+ sides with ❤️
+    const starHeartSides = newWin(); // RX 2+ sides with ⭐ and ❤️
     const boomSides = newWin(); // RX 2+ sides with 💥 (Neo rate 2+)
     const starHeartBoomSides = newWin(); // RX 2+ sides with ⭐, ❤️ and 💥 together
-    const trustSides = newWin();
+    const symCount = [newWin(), newWin(), newWin(), newWin(), newWin()]; // RX 2+ sides by number of symbols (0 to 4)
+    const rxBands = [0, 1, 2].map(() => ({ all: newWin(), heart: newWin(), noHeart: newWin() })); // rx 2-3, 3-4, 4+
     const notRxSides = newWin(); // every side that is not an RX 2+ side (the baseline outside RX)
     const symStar = newSym(); // ⭐ on every side
     const symBoom = newSym(); // 💥 on every side
     const symHeart = newSym(); // ❤️ (T 60+) on every side
     const symTickMain = newSym(); // ✅ (D2 3+): the side with the bigger main point
-    const symTickSup = newSym(); // ✅ (D2 3+): the side with the bigger supporting number
-    const ggBoth = newWin(); // GG + Over 2.5 list: both teams scored AND 3+ goals
-    const ggOnly = newWin(); // same matches: both teams scored
-    const ggOver25 = newWin(); // same matches: 3+ goals
+    const rate16 = newSym(); // Rate study: Rate 1.6+ -> the predicted side won
+    const rate2 = newSym(); // Rate study: Rate 2+ -> the predicted side won
+    let rateNoResult = 0; // matches with a zero average (no rate result)
     const teamOver15 = newWin(); // Team Over 1.5 sides (team Neo 2+): the team scored 2+ goals
     const teamOver15Won = newWin(); // same sides: the team won the actual match
-    const neoSum45Over35 = newWin(); // NeoSum 4.5+ -> Over 3.5 (4+ goals)
-    const neoSum4Over25 = newWin(); // NeoSum 4+ -> Over 2.5 (3+ goals)
-    const fNeo4Over35 = newWin(); // f 4+ AND NeoSum 4+ -> Over 3.5 (4+ goals)
-    const fNeo4Over25 = newWin(); // f 4+ AND NeoSum 4+ -> Over 2.5 (3+ goals)
     const c60f3Over25 = newWin(); // C > 60 and f 3+ -> Over 2.5 (3+ goals)
     const c65f4Over35 = newWin(); // C >= 65 and f 4+ -> Over 3.5 (4+ goals)
-    const final3Over25 = newWin(); // Final total = 3 -> Over 2.5 (3+ goals)
-    const final4Over35 = newWin(); // Final total 4+ -> Over 3.5 (4+ goals)
     const finalT3Over25 = newWin(); // Final t from 3 to 3.5 (both included) -> Over 2.5 (3+ goals)
     const finalT35Over35 = newWin(); // Final t above 3.5 -> Over 3.5 (4+ goals)
-    const rate16Win = newWin(); // Rate study: Rate 1.6+ -> the predicted side won
-    const rate2Win = newWin(); // Rate study: Rate 2+ -> the predicted side won
-    const rate11Draw = newWin(); // Rate study: Rate 1.1 or less -> ended level
-    let rateNoResult = 0; // matches with a zero average (no rate result)
     const pOver35 = newWin(); // P 80+ -> Over 3.5
     const p80Over25 = newWin(); // P 80+ -> Over 2.5
-    const pOver25 = newWin(); // P 70+ -> Over 2.5
-    const pf4Over35 = newWin(); // P 70+ and f 4+ -> Over 3.5
-    const pf4Over25 = newWin(); // P 70+ and f 4+ -> Over 2.5
-    const p80f4Over35 = newWin(); // P 80+ AND f 4+ -> Over 3.5
-    const p80f4Over25 = newWin(); // P 80+ AND f 4+ -> Over 2.5
+    const tierBelow80 = newBand(); // f 4+ and P below 80
+    const tier80 = newBand(); // f 4+ and P 80+
+    const tier83 = newBand(); // f 4+ and P 83+
+    const tier85 = newBand(); // f 4+ and P 85+
+    const tier90 = newBand(); // f 4+ and P 90+
     let matches = 0;
     let overCount = 0;
     let over15Count = 0;
     let over35Count = 0;
     let ggCount = 0;
+    let sides2Plus = 0;
     let homeWinCount = 0;
     let drawCount = 0;
     let awayWinCount = 0;
@@ -568,14 +498,18 @@ export async function trackMessages(
       const ap = awayPoint(hs, hc, as, ac);
       const homeWon = rh > ra;
       const awayWon = ra > rh;
+      const goals = rh + ra;
 
       // Baseline counts for every match.
       if (homeWon) homeWinCount++;
       else if (awayWon) awayWinCount++;
       else drawCount++;
       if (rh >= 1 && ra >= 1) ggCount++;
-      if (rh + ra >= 2) over15Count++;
-      if (rh + ra >= 4) over35Count++;
+      if (goals >= 2) over15Count++;
+      if (goals >= 3) overCount++;
+      if (goals >= 4) over35Count++;
+      if (rh >= 2) sides2Plus++;
+      if (ra >= 2) sides2Plus++;
 
       addTo(winAcc, hp, homeWon);
       addTo(winAcc, ap, awayWon);
@@ -583,41 +517,31 @@ export async function trackMessages(
       if (q.home) addTo(rxAcc, hp / ap, homeWon);
       if (q.away) addTo(rxAcc, ap / hp, awayWon);
 
-      // Star, heart and 💥 values for this match (used by the RX 2+ lines and by the study of
-      // every side below).
+      // Symbol values for this match (used by the RX 2+ lines and by the study of every side).
       const xy = score2Xy(hsH, hcH, asH, acH);
       const hr = heartRates(hsH, hcH, asH, acH);
       const bm = boomQualifies(hsH, hcH, asH, acH);
+      const d2 = d2Info(hsH, hcH, asH, acH);
+      const rxTick = d2 !== null && d2.big;
 
-      // Star, heart, 💥 and trust for RX 2+ sides. The heart is T of 60 or more (60 included),
-      // the same rule as the ranking list. 💥 is the Neo rate of 2 or more (boomQualifies).
-      // Trust is also counted on its own.
-      if (q.home || q.away) {
-        if (q.home) {
-          const t = hr !== null ? trustT(hp / ap, hr.rateHome) : null;
-          const star = xy.x > xy.y;
-          const heart = t !== null && t >= 60;
-          const boom = bm.home;
-          addWin(star ? starSides : noStarSides, homeWon);
-          addWin(heart ? heartSides : noHeartSides, homeWon);
-          if (star && heart) addWin(starHeartSides, homeWon);
-          if (boom) addWin(boomSides, homeWon);
-          if (star && heart && boom) addWin(starHeartBoomSides, homeWon);
-          if (t !== null && t >= 60) addWin(trustSides, homeWon);
-        }
-        if (q.away) {
-          const t = hr !== null ? trustT(ap / hp, hr.rateAway) : null;
-          const star = xy.y > xy.x;
-          const heart = t !== null && t >= 60;
-          const boom = bm.away;
-          addWin(star ? starSides : noStarSides, awayWon);
-          addWin(heart ? heartSides : noHeartSides, awayWon);
-          if (star && heart) addWin(starHeartSides, awayWon);
-          if (boom) addWin(boomSides, awayWon);
-          if (star && heart && boom) addWin(starHeartBoomSides, awayWon);
-          if (t !== null && t >= 60) addWin(trustSides, awayWon);
-        }
-      }
+      // RX 2+ sides: the symbols (⭐, ❤️ with T 60+, 💥), the number of symbols (✅ counted too) and
+      // the rx size band.
+      const rxSide = (rx: number, rate: number | null, won: boolean, star: boolean, boom: boolean) => {
+        const t = rate !== null ? trustT(rx, rate) : null;
+        const heart = t !== null && t >= 60;
+        if (star) addWin(starSides, won);
+        if (heart) addWin(heartSides, won);
+        if (star && heart) addWin(starHeartSides, won);
+        if (boom) addWin(boomSides, won);
+        if (star && heart && boom) addWin(starHeartBoomSides, won);
+        const count = (rxTick ? 1 : 0) + (star ? 1 : 0) + (heart ? 1 : 0) + (boom ? 1 : 0);
+        addWin(symCount[count], won);
+        const band = rx < 3 ? rxBands[0] : rx < 4 ? rxBands[1] : rxBands[2];
+        addWin(band.all, won);
+        addWin(heart ? band.heart : band.noHeart, won);
+      };
+      if (q.home) rxSide(hp / ap, hr !== null ? hr.rateHome : null, homeWon, xy.x > xy.y, bm.home);
+      if (q.away) rxSide(ap / hp, hr !== null ? hr.rateAway : null, awayWon, xy.y > xy.x, bm.away);
 
       // SYMBOLS OUTSIDE RX (independent study): the same symbol rules on EVERY side.
       // rx of a side = its point / the opponent's point (null when the opponent's point is 0).
@@ -648,13 +572,10 @@ export async function trackMessages(
           if (tAll !== null && tAll >= 60) addSym(symHeart, si.won, si.inRx);
         }
       });
-      // ✅ (D2 3+) is one number for the match: count the main side and the supporting side.
-      const d2 = d2Info(hsH, hcH, asH, acH);
-      if (d2 !== null && d2.big) {
+      // ✅ (D2 3+) is one number for the match: the side with the bigger main point.
+      if (rxTick) {
         const mainHome = mainIsHome(hsH, hcH, asH, acH);
         addSym(symTickMain, mainHome ? homeWon : awayWon, mainHome ? q.home : q.away);
-        const supHome = d2.stronger === 'Home';
-        addSym(symTickSup, supHome ? homeWon : awayWon, supHome ? q.home : q.away);
       }
 
       if (isDraw(hsH, hcH, asH, acH)) {
@@ -664,22 +585,9 @@ export async function trackMessages(
         addTo(drawAcc, Math.abs(hp - ap), level);
       }
 
-      const goals = rh + ra;
-      const over = goals >= 3;
-      if (over) overCount++;
-
-      // GG + OVER 2.5: matches in the ranking's GG + Over 2.5 list.
-      // Hit = both teams scored AND 3+ goals. Also counted: GG alone and Over 2.5 alone.
-      if (ggOverQualifies(hsH, hcH, asH, acH)) {
-        const bothScored = rh >= 1 && ra >= 1;
-        addWin(ggBoth, bothScored && over);
-        addWin(ggOnly, bothScored);
-        addWin(ggOver25, over);
-      }
-
       const fH = fHundredths(hs, hc, as, ac);
 
-      // Neo parts in 1/400 (exact integers). 2 = 800, 4 = 1600, 4.5 = 1800.
+      // Neo parts in 1/400 (exact integers). 2 = 800.
       const neo = neoParts400(hsH, hcH, asH, acH);
 
       // TEAM OVER 1.5: a team whose Neo is 2 or more (800 or more).
@@ -694,21 +602,6 @@ export async function trackMessages(
         addWin(teamOver15Won, awayWon);
       }
 
-      // NEOSUM: NeoSum in 1/400 (exact integers). 4.5 = 1800, 4 = 1600, both included.
-      // NeoSum 4.5+ -> Over 3.5 (4+ goals). NeoSum 4+ -> Over 2.5 (3+ goals).
-      // f 4+ (fH 400 or more) AND NeoSum 4+ -> Over 3.5 and Over 2.5.
-      const neoSum400 = neo.home + neo.away;
-      if (neoSum400 >= 1800) {
-        addWin(neoSum45Over35, goals >= 4);
-      }
-      if (neoSum400 >= 1600) {
-        addWin(neoSum4Over25, goals >= 3);
-        if (fH >= 400) {
-          addWin(fNeo4Over35, goals >= 4);
-          addWin(fNeo4Over25, goals >= 3);
-        }
-      }
-
       // C: C > 60 and f 3+ (fH 300 or more) -> Over 2.5. C >= 65 and f 4+ (fH 400 or more) -> Over 3.5.
       // Exact: C > 60 <=> product > 1,102,500. C >= 65 <=> product >= 1,690,000 (product = A*7 x B*7, hundredths).
       const cProd = cProduct700(hsH, hcH, asH, acH);
@@ -717,16 +610,6 @@ export async function trackMessages(
       }
       if (cProd >= 1690000 && fH >= 400) {
         addWin(c65f4Over35, goals >= 4);
-      }
-
-      // FINAL (home:away): home uses (hs, ac), away uses (as, hc), each rounded to a whole number.
-      // Final total = 3 -> Over 2.5 (3+ goals). Final total 4 or more -> Over 3.5 (4+ goals).
-      const finalTotal = finalSide(hsH, acH) + finalSide(asH, hcH);
-      if (finalTotal === 3) {
-        addWin(final3Over25, goals >= 3);
-      }
-      if (finalTotal >= 4) {
-        addWin(final4Over35, goals >= 4);
       }
 
       // FINAL t = tH + tA, exact in 1/300: 3 = 900, 3.5 = 1050.
@@ -740,46 +623,31 @@ export async function trackMessages(
       }
 
       // RATE STUDY (independent, every match): Rate 1.6+ and Rate 2+ -> the predicted side (the side
-      // with the bigger t) won; Rate 1.1 or less -> ended level. A zero average = no result.
+      // with the bigger t) won, split by whether that side is an RX 2+ side. A zero average = no result.
       const sr = studyRate(hsH, hcH, asH, acH);
       if (sr === null) {
         rateNoResult++;
       } else {
         const predictedWon = sr.side === 'Home' ? homeWon : sr.side === 'Away' ? awayWon : false;
-        if (sr.ge16) addWin(rate16Win, predictedWon);
-        if (sr.ge2) addWin(rate2Win, predictedWon);
-        if (sr.le11) addWin(rate11Draw, rh === ra);
+        const predictedInRx = sr.side === 'Home' ? q.home : sr.side === 'Away' ? q.away : false;
+        if (sr.ge16) addSym(rate16, predictedWon, predictedInRx);
+        if (sr.ge2) addSym(rate2, predictedWon, predictedInRx);
       }
 
-      const sc1 = overScore(hs, hc, as, ac);
-      const sc2 = overScore2(hs, hc, as, ac);
-      addTo(s1, sc1, over);
-      addTo(s2, sc2, over);
-      const rate = overRate(hcH + acH, hsH + asH);
-      if (rate !== null) {
-        addTo(v1, rate * sc1, over);
-        addTo(v2, rate * sc2, over);
-      }
-
-      // OVER P: A = f (2 decimals), B = NeoSum.
-      // P 80+ -> Over 3.5 and Over 2.5. P 70+ -> Over 2.5. P 70+ and f 4+ -> Over 3.5 and Over 2.5.
-      // P 80+ AND f 4+ -> Over 3.5 and Over 2.5.
+      // OVER P: A = f (2 decimals), B = NeoSum. P 80+ -> Over 3.5 and Over 2.5.
+      // f 4+ (fH 400 or more) by P tier: below 80, 80+, 83+, 85+, 90+.
       const overP = pValue(fH / 100, newScore(hs, hc, as, ac));
       if (overP !== null) {
         if (overP >= 80) {
           addWin(pOver35, goals >= 4);
           addWin(p80Over25, goals >= 3);
-          if (fH >= 400) {
-            addWin(p80f4Over35, goals >= 4);
-            addWin(p80f4Over25, goals >= 3);
-          }
         }
-        if (overP >= 70) {
-          addWin(pOver25, goals >= 3);
-          if (fH >= 400) {
-            addWin(pf4Over35, goals >= 4);
-            addWin(pf4Over25, goals >= 3);
-          }
+        if (fH >= 400) {
+          if (overP < 80) addGoals(tierBelow80, goals);
+          if (overP >= 80) addGoals(tier80, goals);
+          if (overP >= 83) addGoals(tier83, goals);
+          if (overP >= 85) addGoals(tier85, goals);
+          if (overP >= 90) addGoals(tier90, goals);
         }
       }
 
@@ -827,6 +695,7 @@ export async function trackMessages(
     out.push('Over 1.5 (2+ goals): ' + fpct(over15Count, matches));
     out.push('Over 2.5 (3+ goals): ' + fpct(overCount, matches));
     out.push('Over 3.5 (4+ goals): ' + fpct(over35Count, matches));
+    out.push('A team scored 2+ goals (any side): ' + fpct(sides2Plus, matches * 2));
     out.push('');
     out.push('WIN (a side wins when its team scored more)');
     out.push('Sides: ' + winAcc.n + ', won ' + winAcc.won + ' (' + pct(winAcc) + ')');
@@ -834,15 +703,25 @@ export async function trackMessages(
     out.push('RX 2+ sides: ' + rxAcc.n + ', won ' + rxAcc.won + ' (' + pct(rxAcc) + ')');
     out.push(line('RX   ', rxAcc, 'winners', 'others'));
     out.push('RX 2+ with ⭐: ' + starSides.n + ' sides, won ' + fpct(starSides.won, starSides.n));
-    out.push('RX 2+ without ⭐: ' + noStarSides.n + ' sides, won ' + fpct(noStarSides.won, noStarSides.n));
     out.push('RX 2+ with ❤️: ' + heartSides.n + ' sides, won ' + fpct(heartSides.won, heartSides.n));
     out.push('RX 2+ with ⭐ and ❤️: ' + starHeartSides.n + ' sides, won ' + fpct(starHeartSides.won, starHeartSides.n));
-    out.push('RX 2+ without ❤️: ' + noHeartSides.n + ' sides, won ' + fpct(noHeartSides.won, noHeartSides.n));
     out.push('RX 2+ with 💥: ' + boomSides.n + ' sides, won ' + fpct(boomSides.won, boomSides.n));
     out.push('RX 2+ with ⭐, ❤️ and 💥: ' + starHeartBoomSides.n + ' sides, won ' + fpct(starHeartBoomSides.won, starHeartBoomSides.n));
     out.push('');
-    out.push('TRUST (T, on its own: any RX 2+ side with a heart rate, with or without ⭐ or ❤️)');
-    out.push('RX 2+ with T 60+: ' + trustSides.n + ' sides, won ' + fpct(trustSides.won, trustSides.n));
+    out.push('RX 2+ BY NUMBER OF SYMBOLS (✅ ⭐ ❤️ 💥 counted on each RX 2+ side)');
+    symCount.forEach((w, i) => {
+      out.push(i + ' symbols: ' + w.n + ' sides, won ' + fpct(w.won, w.n));
+    });
+    out.push('');
+    out.push('RX 2+ BY RX SIZE (is ❤️ only a big rx?)');
+    ['rx 2 to 3', 'rx 3 to 4', 'rx 4 or more'].forEach((label, i) => {
+      const b = rxBands[i];
+      out.push(
+        label + ': ' + b.all.n + ' sides, won ' + fpct(b.all.won, b.all.n) +
+          ' | with ❤️ ' + b.heart.n + ', won ' + fpct(b.heart.won, b.heart.n) +
+          ' | without ❤️ ' + b.noHeart.n + ', won ' + fpct(b.noHeart.won, b.noHeart.n)
+      );
+    });
     out.push('');
     out.push('SYMBOLS OUTSIDE RX (independent: the same symbol rules on every side, not only RX 2+)');
     out.push('Sides that are not RX 2+: ' + notRxSides.n + ' sides, won ' + fpct(notRxSides.won, notRxSides.n));
@@ -850,40 +729,20 @@ export async function trackMessages(
     symLines('💥 Neo rate 2+', symBoom).forEach((l) => out.push(l));
     symLines('❤️ T 60+ (rx of the side, any value)', symHeart).forEach((l) => out.push(l));
     symLines('✅ D2 3+, the side with the bigger main point', symTickMain).forEach((l) => out.push(l));
-    symLines('✅ D2 3+, the side with the bigger supporting number', symTickSup).forEach((l) => out.push(l));
     out.push('');
     out.push('DRAW');
     out.push('Draw list matches: ' + drawMatches + ', ended level ' + drawHits + ' (' + (drawMatches > 0 ? Math.round((drawHits * 100) / drawMatches) + '%' : '-') + ')');
     out.push(line('Difference', drawAcc, 'draws', 'others'));
     out.push('');
     out.push('RATE STUDY (independent: every match, not only RX 2+)');
-    out.push('Rate 1.6+ : ' + rate16Win.n + ' matches');
-    out.push('  Predicted side won: ' + fpct(rate16Win.won, rate16Win.n));
-    out.push('Rate 2+ : ' + rate2Win.n + ' matches');
-    out.push('  Predicted side won: ' + fpct(rate2Win.won, rate2Win.n));
-    out.push('Rate 1.1 or less: ' + rate11Draw.n + ' matches');
-    out.push('  Ended level (draw): ' + fpct(rate11Draw.won, rate11Draw.n));
+    rateLines('Rate 1.6+', rate16).forEach((l) => out.push(l));
+    rateLines('Rate 2+', rate2).forEach((l) => out.push(l));
     if (rateNoResult > 0) out.push('No rate result (a zero average): ' + rateNoResult + ' matches');
-    out.push('');
-    out.push('GG + OVER 2.5 (both teams scored and 3 or more goals)');
-    out.push('GG + Over 2.5 list matches: ' + ggBoth.n);
-    out.push('  GG + Over 2.5: ' + fpct(ggBoth.won, ggBoth.n));
-    out.push('  GG alone (both scored): ' + fpct(ggOnly.won, ggOnly.n));
-    out.push('  Over 2.5 alone: ' + fpct(ggOver25.won, ggOver25.n));
     out.push('');
     out.push('TEAM OVER 1.5 (the team Neo is 2 or more)');
     out.push('Team Over 1.5 sides: ' + teamOver15.n);
     out.push('  Scored 2+: ' + fpct(teamOver15.won, teamOver15.n));
     out.push('  Won the match: ' + fpct(teamOver15Won.won, teamOver15Won.n));
-    out.push('');
-    out.push('NEOSUM (NeoSum = Neo Home + Neo Away)');
-    out.push('NeoSum 4.5+ : ' + neoSum45Over35.n + ' matches');
-    out.push('  Over 3.5: ' + fpct(neoSum45Over35.won, neoSum45Over35.n));
-    out.push('NeoSum 4+ : ' + neoSum4Over25.n + ' matches');
-    out.push('  Over 2.5: ' + fpct(neoSum4Over25.won, neoSum4Over25.n));
-    out.push('f 4+ and NeoSum 4+ (both 4 or more): ' + fNeo4Over35.n + ' matches');
-    out.push('  Over 3.5: ' + fpct(fNeo4Over35.won, fNeo4Over35.n));
-    out.push('  Over 2.5: ' + fpct(fNeo4Over25.won, fNeo4Over25.n));
     out.push('');
     out.push('C (from the conceded and the scored averages)');
     out.push('C above 60 and f 3+: ' + c60f3Over25.n + ' matches');
@@ -891,24 +750,11 @@ export async function trackMessages(
     out.push('C 65+ and f 4+: ' + c65f4Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(c65f4Over35.won, c65f4Over35.n));
     out.push('');
-    out.push('FINAL (predicted score home:away, each side rounded to a whole number)');
-    out.push('Final total = 3: ' + final3Over25.n + ' matches');
-    out.push('  Over 2.5: ' + fpct(final3Over25.won, final3Over25.n));
-    out.push('Final total 4+: ' + final4Over35.n + ' matches');
-    out.push('  Over 3.5: ' + fpct(final4Over35.won, final4Over35.n));
-    out.push('');
-    out.push('FINAL t (t = tH + tA, before the c factor and before rounding)');
+    out.push('FINAL t (t = tH + tA)');
     out.push('t from 3 to 3.5 (both included): ' + finalT3Over25.n + ' matches');
     out.push('  Over 2.5: ' + fpct(finalT3Over25.won, finalT3Over25.n));
     out.push('t above 3.5: ' + finalT35Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(finalT35Over35.won, finalT35Over35.n));
-    out.push('');
-    out.push('OVER 2.5 (3 or more goals)');
-    out.push('Matches: ' + matches + ', went over ' + overCount + ' (' + Math.round((overCount * 100) / matches) + '%)');
-    out.push(line('Score  ', s1, 'over', 'not over'));
-    out.push(line('Score 2', s2, 'over', 'not over'));
-    out.push(line('Value 1', v1, 'over', 'not over'));
-    out.push(line('Value 2', v2, 'over', 'not over'));
     out.push('');
     out.push('f BANDS (f = Score 2 x total scored)');
     out.push('f 3+ (3.00 to 3.99): ' + f3.n + ' matches');
@@ -929,29 +775,24 @@ export async function trackMessages(
     out.push('P 80+ : ' + pOver35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(pOver35.won, pOver35.n));
     out.push('  Over 2.5: ' + fpct(p80Over25.won, p80Over25.n));
-    out.push('P 70+ : ' + pOver25.n + ' matches');
-    out.push('  Over 2.5: ' + fpct(pOver25.won, pOver25.n));
-    out.push('P 70+ and f 4+ (f 4.00 or more): ' + pf4Over25.n + ' matches');
-    out.push('  Over 3.5: ' + fpct(pf4Over35.won, pf4Over35.n));
-    out.push('  Over 2.5: ' + fpct(pf4Over25.won, pf4Over25.n));
     out.push('');
-    out.push('THE TWO GOAL SIGNALS TOGETHER (P 80+ and f 4+, both included)');
-    out.push('P 80+ and f 4+: ' + p80f4Over35.n + ' matches');
-    out.push('  Over 3.5: ' + fpct(p80f4Over35.won, p80f4Over35.n));
-    out.push('  Over 2.5: ' + fpct(p80f4Over25.won, p80f4Over25.n));
+    out.push('f 4+ BY P TIER (f 4.00 or more, split by P)');
+    out.push(tierLine('P below 80', tierBelow80));
+    out.push(tierLine('P 80+', tier80));
+    out.push(tierLine('P 83+', tier83));
+    out.push(tierLine('P 85+', tier85));
+    out.push(tierLine('P 90+', tier90));
     out.push('');
-    out.push('Lift = winners avg / (winners avg + others avg) x 100. 50 = no difference. Above 60 = the winners score clearly higher than the others.');
-    out.push('Draw: a draw has a SMALL difference, so a lift below 50 is the good sign there.');
-    out.push('⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
-    out.push('Symbols outside RX: the same rules on every side (2 sides per match). All sides = every side with the symbol. Outside RX 2+ = only the sides with the symbol that are not RX 2+ sides. ❤️ uses the side rx whatever its value (a side with no heart result or no rx is not counted). ✅ is one number for the match (D2 = |X - Y|, X = hs/hc + ac/as, Y = as/ac + hc/hs): the main side is the side with the bigger main point, the supporting side is the home side when X is bigger and the away side when Y is bigger. Compare each line with the baseline above.');
-    out.push('Rate study: tH = 27/40 x 1/hc + 9/40 x 1/as + 3/40 x hs + 1/40 x ac. tA = 27/40 x 1/ac + 9/40 x 1/hs + 3/40 x as + 1/40 x hc. Rate = the bigger of tH and tA divided by the smaller. The predicted side is the side with the bigger t. It covers every match, not only RX 2+, except matches with a zero average. Rate 1.6+, 2+ and 1.1 or less all include their own number. Rate 2+ is a part of Rate 1.6+. Predicted side won = that team scored more (a draw counts as not winning).');
-    out.push('GG + Over 2.5 list = Neo Home 1.7+, Neo Away 1.7+ and NeoSum 3.5+. GG = both teams scored at least 1 goal.');
-    out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Won the match = that team scored more than its opponent (a draw counts as not winning).');
-    out.push('NeoSum 4.5+ = Neo Home + Neo Away of 4.5 or more (4.5 included). NeoSum 4+ = 4 or more (4 included). f 4+ = f of 4.00 or more (4 included).');
+    out.push('Lift = winners avg / (winners avg + others avg) x 100. 50 = no difference. Draw: a draw has a SMALL difference, so a lift below 50 is the good sign there.');
+    out.push('Symbols: ✅ = D2 3+ (D2 = |X - Y|, X = hs/hc + ac/as, Y = as/ac + hc/hs). ⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
+    out.push('RX 2+ by number of symbols = how many of ✅ ⭐ ❤️ 💥 an RX 2+ side has. RX 2+ by rx size = rx from 2 up to 3, from 3 up to 4, and 4 or more, each split by with / without ❤️.');
+    out.push('Symbols outside RX: the same rules on every side (2 sides per match). All sides = every side with the symbol. Outside RX 2+ = only the sides with the symbol that are not RX 2+ sides. ❤️ uses the side rx whatever its value (a side with no heart result or no rx is not counted). ✅ is one number for the match: the side with the bigger main point is counted. Compare each line with the baseline above.');
+    out.push('Rate study: tH = 27/40 x 1/hc + 9/40 x 1/as + 3/40 x hs + 1/40 x ac. tA = 27/40 x 1/ac + 9/40 x 1/hs + 3/40 x as + 1/40 x hc. Rate = the bigger of tH and tA divided by the smaller. The predicted side is the side with the bigger t. Every match is counted except matches with a zero average. Rate 2+ is a part of Rate 1.6+. Predicted side won = that team scored more (a draw counts as not winning).');
+    out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Neo Home = 1/4 x bigger + 3/4 x smaller of (hs, ac). Neo Away = the same with (as, hc). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Compare with the baseline line for a team scoring 2+.');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
-    out.push('Final: each side = ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) of its two averages (home: scored and away conceded, away: scored and home conceded), rounded to the nearest whole number (0.5 goes up). Final total = home + away. Final total 4+ = 4 included. Final t = tH + tA, where tH and tA are the (1/3 x bigger + 2/3 x smaller) parts of the two sides; t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5.');
-    out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals.');
-    out.push('NeoSum groups overlap: a match with NeoSum 4.5+ is also counted in NeoSum 4+, and f 4+ with NeoSum 4+ is a part of NeoSum 4+. The two C groups can overlap each other and the f bands. The Final total groups and the Final t groups overlap each other. OVER P groups overlap too: a match with P 80+ is also counted in P 70+, and P 80+ and f 4+ is a part of P 80+.');
+    out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5.');
+    out.push('f 4+ by P tier: the tiers from P 80+ upwards overlap (a match with P 90+ is also in P 85+, 83+ and 80+). P below 80 is the rest of f 4+.');
+    out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals. The C groups can overlap each other and the f bands. A group under about 60 matches can swing by about 12 points, so do not chase small gaps.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
     // Telegram refuses a message over 4096 characters: send the text as several messages.
     return { ok: true, messages: splitForTelegram(out.join('\n')) };
