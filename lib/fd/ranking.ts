@@ -1,27 +1,27 @@
 // lib/fd/ranking.ts  (REPLACES the earlier version) - Rankings. Read only. Private chat only.
+// WHAT THE RANKING SHOWS (football, in this order):
+//   1) RATE 1.6+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
+//   The plain WIN list (every side by point) is gone.
 // Home point = ((hs / (1 + hc)) * ac) / (1 + as)
 // Away point = ((as / (1 + ac)) * hc) / (1 + hs)
-// Every side gets its own point; sides go in ONE list, highest first.
-//   Only the top N sides are shown, where N = the number of matches (20 matches -> top N).
-// SUPPORTING FORMULA: X = hs/hc + ac/as (Home), Y = as/ac + hc/hs (Away), D2 = |X - Y|.
-//   If hs, hc, as or ac is 0 there is no supporting result (no tick, tag shows "-").
-//   Exact integer maths (X = N/(hc*as), Y = N/(ac*hs), N = hs*as + ac*hc).
-// RX 2+ section (after the main list, before DRAW): Home rx = Home point / Away point,
+// RATE 1.6+ (football only): the supported side, taken from the rate study:
+//   tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs + (1/40)*ac
+//   tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc
+//   Rate = tH / tA when tH > tA, else tA / tH (1 or more). The side with the bigger t is the supported
+//   side. Only the matches with Rate 1.6 or more (1.6 included) are shown, one list, highest rate
+//   first, formatted like the old Win list: team name, rate, Home vs / Away at, date.
+//   The side gets a 💥 when its Neo rate is 2 or more (Home side: Neo Home / Neo Away, Away side:
+//   Neo Away / Neo Home, 2 included, needs the opposing part above 0). 💥 is the symbol that the
+//   tracking says pushes the accuracy (to be confirmed by the "Rate 1.6+ by symbol" tracking).
+//   A match with a zero average (hs, hc, as or ac) has no rate and is left out. Exact integer maths.
+// RX 2+ (BASKETBALL only, kept as it was): Home rx = Home point / Away point,
 //   Away rx = Away point / Home point. A side qualifies when its rx is 2 or more
 //   (exact integer maths). If the opposing point is 0 the side is eliminated.
-//   A side gets a check mark when D2 >= 3 (3 included).
-//   A side gets a star when its own X:Y number (score 2 x average scored, rounded half up)
-//   is bigger than its opponent's. A tie gets no star.
-//   A side gets a 💥 when its Neo rate is 2 or more (2 included). The rate uses the two
-//   parts of Neo (see below): Home side: rate = Neo Home / Neo Away.
-//   Away side: rate = Neo Away / Neo Home. If the opposing part is 0 there is no
-//   rate and no 💥. Exact integer maths. Only the symbol is shown, not the number.
-//   A side gets a heart only when its T (TRUST, below) is 60 or more (60 included).
-//   The heart rate no longer decides the heart.
-//   TRUST (T): every RX 2+ side that has a heart rate (see HEART FORMULA) shows T in brackets,
-//   and the heart when T is 60 or more. a = rx, b = heart rate, a >= 0, b >= 0, a + b > 0:
-//   D = |a - b| / (a + b), T = 100 * D (0 to 100).
-//   A side with no heart result (a zero average) shows no T and no heart.
+//   A side gets a check mark when D2 >= 3 (3 included), a star when its X:Y number is bigger than
+//   its opponent's, a 💥 when its Neo rate is 2 or more, a heart when its T is 60 or more.
+//   SUPPORTING FORMULA: X = hs/hc + ac/as (Home), Y = as/ac + hc/hs (Away), D2 = |X - Y|.
+//   If hs, hc, as or ac is 0 there is no supporting result (no tick, tag shows "-").
+//   TRUST (T): a = rx, b = heart rate, T = 100 * |a - b| / (a + b). Shown in brackets.
 // HEART FORMULA (one single formula, exact integer maths, averages in hundredths):
 //   Home = 1/((27/40)*hc) + (9/40)*ac + 1/((3/40)*as) + (1/40)*hs
 //   Away = 1/((27/40)*ac) + (9/40)*hc + 1/((3/40)*hs) + (1/40)*as
@@ -31,58 +31,41 @@
 //   between 0.0 and 0.2, both ends included (exact integer maths). Closest first. A match gets
 //   a tick only when BOTH the main D and D2 are between 0 and 0.2 (included). Each match shows
 //   the tag (main stronger, supporting stronger), e.g. (Home, Away).
-// GG + OVER 2.5 section (football only, after DRAW): a match qualifies
-//   when Neo Home is 1.7 or more, Neo Away is 1.7 or more, and NeoSum (Neo Home + Neo Away)
-//   is 3.5 or more (each number included, exact integer maths). Ranked by NeoSum, highest
-//   first. The number in brackets is NeoSum.
-// TEAM OVER 1.5 section (football only, after GG + OVER 2.5, before the OVER RANKING): every side
-//   whose Neo is 2 or more (2 included, exact integer maths) qualifies: the home team when Neo Home
-//   is 2 or more, the away team when Neo Away is 2 or more. Both teams of one match can qualify.
-//   Formatted like the WIN list: team name and its Neo (3 decimals), then Home vs / Away at, then
-//   the date or league. One list, highest Neo first. All qualifying sides are shown.
-// SCORE 2 = min(hs,ac)/(1+max(hs,ac)) + min(as,hc)/(1+max(as,hc)). Its home part and away part
-//   give X:Y: X = home part * hs, Y = away part * as, each rounded half up (0.5 up).
-// f = Score 2 * total scored (t = hs + as), rounded to 2 decimals.
+// GG + OVER 2.5 section (football only): a match qualifies when Neo Home is 1.7 or more, Neo Away
+//   is 1.7 or more, and NeoSum (Neo Home + Neo Away) is 3.5 or more (each number included, exact
+//   integer maths). Ranked by NeoSum, highest first. The number in brackets is NeoSum.
+// TEAM OVER 1.5 section (football only): every side whose Neo is 2 or more (2 included, exact
+//   integer maths) qualifies: the home team when Neo Home is 2 or more, the away team when Neo Away
+//   is 2 or more. Both teams of one match can qualify. Formatted like the old WIN list: team name
+//   and its Neo (3 decimals), then Home vs / Away at, then the date or league. Highest Neo first.
 // NEO: Neo Home = (1/4)*max(hs,ac) + (3/4)*min(hs,ac),
 //   Neo Away = (1/4)*max(as,hc) + (3/4)*min(as,hc).
 //   NeoSum = Neo Home + Neo Away. (In the code: newScoreParts = the two Neo parts,
 //   newScore = NeoSum, neoParts400 = the two Neo parts as exact integers in 1/400.)
+// SCORE 2 = min(hs,ac)/(1+max(hs,ac)) + min(as,hc)/(1+max(as,hc)). Its home part and away part
+//   give X:Y: X = home part * hs, Y = away part * as, each rounded half up (0.5 up).
+// f = Score 2 * total scored (t = hs + as), rounded to 2 decimals.
 // P = 100 * sqrt(A*B) / (1 + sqrt(A*B)), A = f (2 decimals), B = NeoSum.
-// Q = the same formula as P (qValue), with A = t (home scored + away scored) and
-//   B = total conceded (home conceded + away conceded).
-// C: A = (6/7)*min(ac,hc) + (1/7)*max(ac,hc), B = (6/7)*min(as,hs) + (1/7)*max(as,hs),
-//   C = 100 * sqrt(A*B) / (1 + sqrt(A*B)). Exact integer maths (cAtLeast65): C >= 65 <=>
-//   A*B >= 169/49 (65 included).
-// h = f * g, g = smaller conceded / bigger conceded (home conceded vs away conceded; both 0 = no g),
-//   h rounded to 2 decimals (hHundredths).
-// FOOTBALL OVER RANKING (main list): every match with f of 3.00 or more (3.00 included), ranked by f,
-//   highest first. Matches with f below 3.00 are removed.
-//   The brackets are (f)(P), P with 1 decimal. A match gets a star when: f from 3.00 to 3.99 and
-//   P 80 or more, or f from 4.00 to 4.99 and P 80 or more, or f 5.00 or more and P 83 or more
-//   (83 included). One star at most.
-//   A match gets a ❤️ when its C is 65 or more (65 included).
+// OVER (P 75+) (football only, list 1): only the matches with P of 75 or more (75 included), ranked
+//   by P, highest first. Each line is just the match and its P (1 decimal).
+// FINAL (home:away): a predicted score. Home: a = (1/3)*max(hs,ac), b = (2/3)*min(hs,ac),
+//   tH = a + b, c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole number
+//   (0.5 up). Away: the same with (as,hc). If max is 0 the side is 0. Exact integer maths.
+//   t = tH + tA (before the c factor and before rounding), used to order list 2.
+// OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), each line
+//   is the match with its home:away next to it, ranked by t, highest first.
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
-// There are no top 10 lists any more.
-// FOOTBALL h LIST (after the main list): matches with f 3.00 or more and h 3.00 or more.
-//   Ranked by h, highest first (descending). The number in brackets is h.
-// FOOTBALL P+Q h LISTS (right after the h list, football only): two lists, one for the matches
-//   with f from 4.00 to 4.99 and one for f from 3.00 to 3.99 (both ends included). Each match
-//   gets the average (P + Q) / 2, the list is ranked by it, highest first, and only the top 12
-//   are shown (all of them when there are fewer than 12). A match with no P or no Q is left out.
-//   The number in brackets is the average, with P and Q underneath.
-//   DQ (data quality) is in the heading of each list: the P formula with A = the biggest f
-//   and B = the smallest f among the matches shown in that list (the top 12 only).
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
+//   h = f * g, g = smaller conceded / bigger conceded (both 0 = no g).
 // BASKETBALL (pasted matches only): the word Basketball on the first line of the paste marks
 //   every match in it as basketball (the stored league starts with "Basketball"). Basketball
-//   gets the same WIN ranking and RX 2+ (with the D2 tick, the X:Y star, the 💥 and the heart),
-//   NO Draw, NO GG + Over 2.5, NO Team Over 1.5, NO P+Q h lists, and its Over lists.
+//   gets the RX 2+ section above, NO Draw, NO GG + Over 2.5, NO Team Over 1.5, NO Rate, and its Over lists.
 // Part 1: one competition's stored pending matches (fd_fixtures). Football only.
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue and cAtLeast65.
+// neoParts400, qValue, cAtLeast65, studyRate, finalSide and finalT300.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -185,19 +168,69 @@ export function qValue(totalScored: number, totalConceded: number): number | nul
 // B*7 = 6*min(asH,hsH) + max(asH,hsH), exact integers. A*B = (A*7 x B*7) / 490000.
 // C = 100*sqrt(A*B)/(1+sqrt(A*B)) is 65 or more exactly when A*B >= 169/49,
 // that is (A*7 x B*7) >= 1,690,000 (65 included). Exact integer maths.
+// (Not shown in the ranking any more; kept because other files may read it.)
 export function cAtLeast65(hsH: number, hcH: number, asH: number, acH: number): boolean {
   const aH7 = 6 * Math.min(acH, hcH) + Math.max(acH, hcH);
   const bH7 = 6 * Math.min(asH, hsH) + Math.max(asH, hsH);
   return aH7 * bH7 >= 1690000;
 }
 
-// Star for the football main list. fH = f in hundredths.
-//   f 3.00 to 4.99 and P 80+, or f 5.00+ and P 83+ (both included).
-function overStar(fH: number, p: number | null): boolean {
-  if (p === null) return false;
-  if (fH >= 300 && fH <= 499) return p >= 80;
-  if (fH >= 500) return p >= 83;
-  return false;
+// FINAL, one side. xH and yH = the two averages of that side in hundredths
+// (home side: hs and ac, away side: as and hc).
+//   a = (1/3)*max, b = (2/3)*min, t = a + b, c = min/max, d = t*c, the side = d rounded to the
+//   nearest whole number (0.5 goes up). With M = max and m = min in hundredths: t = (M + 2m)/300
+//   and c = m/M, so d = (M + 2m)*m / (300*M). Exact integer rounding half up. If max is 0 the
+//   side is 0.
+export function finalSide(xH: number, yH: number): number {
+  const M = Math.max(xH, yH);
+  const m = Math.min(xH, yH);
+  if (M <= 0) return 0;
+  const num = (M + 2 * m) * m;
+  const den = 300 * M;
+  return Math.floor((2 * num + den) / (2 * den));
+}
+
+// FINAL t, one side, as an exact integer in 1/300: tH (or tA) = (M + 2m) / 300 with M = max and
+// m = min of the side's two averages in hundredths. The match t = tH + tA is the sum of the two
+// sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
+export function finalT300(xH: number, yH: number): number {
+  return Math.max(xH, yH) + 2 * Math.min(xH, yH);
+}
+
+// RATE STUDY, exact integer maths with BigInt, averages in hundredths.
+//   tH = (27/40)*(1/hc) + (9/40)*(1/as) + (3/40)*hs + (1/40)*ac
+//   tA = (27/40)*(1/ac) + (9/40)*(1/hs) + (3/40)*as + (1/40)*hc
+// With every average in hundredths (1/hc = 100/hcH, hs = hsH/100):
+//   40*tH = 2700/hcH + 900/asH + (3*hsH + acH)/100 = nh / dh,
+//     nh = 270000*asH + 90000*hcH + (3*hsH + acH)*hcH*asH,  dh = 100*hcH*asH
+//   40*tA = 2700/acH + 900/hsH + (3*asH + hcH)/100 = na / da,
+//     na = 270000*hsH + 90000*acH + (3*asH + hcH)*acH*hsH,  da = 100*acH*hsH
+// tH / tA = (nh*da) / (na*dh). Rate = bigger t / smaller t (1 or more).
+// Rate >= 1.6 <=> 5*big >= 8*small. Rate >= 2 <=> big >= 2*small.
+// side = the side with the bigger t (Tie when both t are equal). rate = the rate as a number.
+// null when hs, hc, as or ac is 0 (a denominator would be 0).
+export function studyRate(
+  hsH: number,
+  hcH: number,
+  asH: number,
+  acH: number
+): { side: 'Home' | 'Away' | 'Tie'; rate: number; ge16: boolean; ge2: boolean } | null {
+  if (hsH <= 0 || hcH <= 0 || asH <= 0 || acH <= 0) return null;
+  const B = (n: number) => BigInt(n);
+  const nh = B(270000) * B(asH) + B(90000) * B(hcH) + (B(3) * B(hsH) + B(acH)) * B(hcH) * B(asH);
+  const dh = B(100) * B(hcH) * B(asH);
+  const na = B(270000) * B(hsH) + B(90000) * B(acH) + (B(3) * B(asH) + B(hcH)) * B(acH) * B(hsH);
+  const da = B(100) * B(acH) * B(hsH);
+  const top = nh * da; // tH / tA = top / bot
+  const bot = na * dh;
+  const big = top > bot ? top : bot;
+  const small = top > bot ? bot : top;
+  return {
+    side: top > bot ? 'Home' : bot > top ? 'Away' : 'Tie',
+    rate: Number(big) / Number(small),
+    ge16: B(5) * big >= B(8) * small,
+    ge2: big >= B(2) * small,
+  };
 }
 
 // HEART FORMULA. Averages in hundredths, exact integer maths.
@@ -282,7 +315,7 @@ export function score2Xy(
 }
 
 // Rate: bigger / smaller of (total scored, total conceded), both in hundredths.
-// null when the smaller one is 0. (Used by Tracking.)
+// null when the smaller one is 0.
 export function overRate(concedeH: number, tHundredths: number): number | null {
   const big = Math.max(concedeH, tHundredths);
   const small = Math.min(concedeH, tHundredths);
@@ -290,7 +323,6 @@ export function overRate(concedeH: number, tHundredths: number): number | null {
   return big / small;
 }
 
-type Side = { team: string; point: number; line: string; extra: string; order: number };
 type RxItem = {
   team: string;
   rx: number;
@@ -299,6 +331,14 @@ type RxItem = {
   boom: boolean; // 💥: the Neo rate (Neo Home/Neo Away or Neo Away/Neo Home) is 2 or more
   heart: boolean; // not used for the heart symbol any more (T decides it), kept as it was
   heartRate: number | null; // the heart rate (null = no heart result), the b value used by T
+  line: string;
+  extra: string;
+  order: number;
+};
+type RateItem = {
+  team: string; // the supported side (the side with the bigger t)
+  rate: number;
+  boom: boolean; // 💥: the side's Neo rate is 2 or more
   line: string;
   extra: string;
   order: number;
@@ -338,7 +378,9 @@ type OverItem = {
   score2: number;
   fH: number; // f = Score 2 * total scored, in hundredths
   p: number | null; // P from f and NeoSum (null = not usable)
-  c65: boolean; // C is 65 or more (65 included): the football over ranking shows ❤️
+  fh: number; // Final home (whole number)
+  fa: number; // Final away (whole number)
+  ft: number; // Final t = tH + tA in 1/300 (exact)
   extra: string;
   order: number;
 };
@@ -449,26 +491,30 @@ function pack(header: string, entries: string[], footer: string): string[] {
   return messages;
 }
 
-// Highest sides first. Only the top N are returned, N = the number of matches (sides / 2).
-function rankedEntries(sides: Side[]): string[] {
-  const top = Math.floor(sides.length / 2);
-  const sorted = sides
-    .slice()
-    .sort((a, b) => b.point - a.point || a.order - b.order)
-    .slice(0, top);
-  return sorted.map(
-    (s, i) => i + 1 + ') ' + s.team + '   ' + s.point.toFixed(3) + '\n' + s.line + (s.extra ? '\n' + s.extra : '')
+// The RATE 1.6+ section (football only): the supported side of every match with Rate 1.6 or more,
+// one list, highest rate first. Formatted like the old WIN list: team name, rate (3 decimals),
+// Home vs / Away at, then the date or league. 💥 after the name when the side's Neo rate is 2+.
+// The footer carries the notes (not ranked matches, no accuracy promised).
+function rateMessages(title: string, items: RateItem[], footer: string): string[] {
+  const header = 'RATE 1.6+ - ' + title + ' (' + items.length + ')';
+  if (items.length === 0) return [header + '\nNone' + (footer ? '\n\n' + footer : '')];
+  const sorted = items.slice().sort((a, b) => b.rate - a.rate || a.order - b.order);
+  const entries = sorted.map(
+    (x, i) =>
+      i + 1 + ') ' + x.team + (x.boom ? ' 💥' : '') + '   rate ' + x.rate.toFixed(3) +
+      '\n' + x.line + (x.extra ? '\n' + x.extra : '')
   );
+  return pack(header, entries, footer);
 }
 
-// The RX 2+ section: one descending list, highest rx first.
+// The RX 2+ section (BASKETBALL only): one descending list, highest rx first.
 // Check mark when D2 >= 3. Star when the side's X:Y number is bigger than its opponent's.
 // 💥 when the Neo rate is 2 or more (symbol only).
 // Every side with a heart rate shows T in brackets (T from rx and the heart rate), and the
 // heart only when T is 60 or more (60 included). No heart result = no brackets, no heart.
-function rxMessages(title: string, items: RxItem[]): string[] {
+function rxMessages(title: string, items: RxItem[], footer: string): string[] {
   const header = 'RX 2+ - ' + title + ' (' + items.length + ')';
-  if (items.length === 0) return [header + '\nNone'];
+  if (items.length === 0) return [header + '\nNone' + (footer ? '\n\n' + footer : '')];
   const sorted = items.slice().sort((a, b) => b.rx - a.rx || a.order - b.order);
   const entries = sorted.map((x, i) => {
     let heartPart = '';
@@ -484,7 +530,7 @@ function rxMessages(title: string, items: RxItem[]): string[] {
       '\n' + x.line + (x.extra ? '\n' + x.extra : '')
     );
   });
-  return pack(header, entries, '');
+  return pack(header, entries, footer);
 }
 
 // The DRAW section: closest first (smallest difference on top).
@@ -517,7 +563,7 @@ function ggMessages(title: string, items: GgEntry[]): string[] {
 }
 
 // The TEAM OVER 1.5 section (football only): every side whose Neo is 2 or more, one list,
-// highest Neo first. Formatted like the WIN list: team name and its Neo (3 decimals),
+// highest Neo first. Formatted like the old WIN list: team name and its Neo (3 decimals),
 // then Home vs / Away at, then the date or league.
 function teamOverMessages(title: string, items: TeamOverItem[]): string[] {
   const header = 'TEAM OVER 1.5 - ' + title + ' (' + items.length + ')';
@@ -533,83 +579,6 @@ function teamOverMessages(title: string, items: TeamOverItem[]): string[] {
 // exactly on a whole number from dropping a point through floating-point error.
 function bracketBasket(m: OverItem): number {
   return Math.floor(m.score - 10 + 1e-9);
-}
-
-// The football h LIST, after the main list.
-//   Matches with f 3.00 or more. h = f * g (g = smaller conceded / bigger conceded).
-//   h below 3.00 is left out. Highest h first (descending).
-function hListMessages(title: string, items: OverItem[]): string[] {
-  const f3 = items.filter((m) => m.fH >= 300);
-  const rows: { m: OverItem; g: number; hH: number }[] = [];
-  let noG = 0;
-  f3.forEach((m) => {
-    const hH = hHundredths(m.fH, m.hcH, m.acH);
-    if (hH === null) {
-      noG++;
-      return;
-    }
-    const big = Math.max(m.hcH, m.acH);
-    const small = Math.min(m.hcH, m.acH);
-    rows.push({ m, g: small / big, hH });
-  });
-  const kept = rows.filter((x) => x.hH >= 300).sort((a, b) => b.hH - a.hH || a.m.order - b.m.order);
-  const left = f3.length - kept.length;
-  const footer =
-    'Matches with f 3.00 or more: ' + f3.length + '. Left out: ' + left +
-    ' (h below 3.00' + (noG > 0 ? ', or no g because both conceded averages are 0' : '') + ').\n' +
-    'h = f x g, g = smaller conceded / bigger conceded. Highest h first.';
-  const header = 'OVER h LIST (f 3+, h 3+) - ' + title + ' (' + kept.length + ')';
-  if (kept.length === 0) return [header + '\nNone\n\n' + footer];
-  const entries = kept.map(
-    (x, i) =>
-      i + 1 + ') ' + x.m.name + ' (' + (x.hH / 100).toFixed(2) + ')' +
-      '\nf ' + (x.m.fH / 100).toFixed(2) + ' x g ' + x.g.toFixed(3) + ' = h ' + (x.hH / 100).toFixed(2) +
-      (x.m.extra ? '\n' + x.m.extra : '')
-  );
-  return pack(header, entries, footer);
-}
-
-// A P+Q h LIST for one f band (football only). loH and hiH = the band in hundredths of f,
-// both included (400 to 499, or 300 to 399). Each match gets (P + Q) / 2, ranked highest first,
-// top 12 only. A match with no P or no Q is left out. DQ is in the heading: the P formula with
-// A = the biggest f and B = the smallest f among the matches shown (the top 12 only).
-const PQ_TOP = 12;
-function pqListMessages(title: string, items: OverItem[], loH: number, hiH: number, band: string): string[] {
-  const rows: { m: OverItem; p: number; q: number; avg: number }[] = [];
-  let inBand = 0;
-  items.forEach((m) => {
-    if (m.fH < loH || m.fH > hiH) return;
-    inBand++;
-    if (m.p === null) return;
-    const q = qValue(m.tHundredths / 100, m.concedeH / 100);
-    if (q === null) return;
-    rows.push({ m, p: m.p, q, avg: (m.p + q) / 2 });
-  });
-  rows.sort((a, b) => b.avg - a.avg || a.m.order - b.m.order);
-  const shown = rows.slice(0, PQ_TOP);
-  let header = 'OVER h LIST (P+Q) f ' + band + ' - ' + title + ' (' + shown.length + ')';
-  if (shown.length === 0) return [header + '\nNone'];
-
-  let big = shown[0].m.fH;
-  let small = shown[0].m.fH;
-  shown.forEach((x) => {
-    if (x.m.fH > big) big = x.m.fH;
-    if (x.m.fH < small) small = x.m.fH;
-  });
-  const dq = pValue(big / 100, small / 100);
-  header += ' | dq ' + (dq !== null ? dq.toFixed(1) : '-');
-
-  const footer =
-    'Matches with f ' + band + ': ' + inBand + '. Shown: ' + shown.length + ' (top ' + PQ_TOP + ').\n' +
-    'Ranked by (P + Q) / 2. Q = P formula with t and total conceded. dq = P formula with the biggest f (' +
-    (big / 100).toFixed(2) + ') and the smallest f (' + (small / 100).toFixed(2) + ') of the list.';
-  const entries = shown.map(
-    (x, i) =>
-      i + 1 + ') ' + x.m.name + ' (' + x.avg.toFixed(1) + ')' +
-      '\nP ' + x.p.toFixed(1) + ' | Q ' + x.q.toFixed(1) + ' | f ' + (x.m.fH / 100).toFixed(2) +
-      (x.m.extra ? '\n' + x.m.extra : '')
-  );
-  return pack(header, entries, footer);
 }
 
 // The basketball h LIST, after the basketball main list.
@@ -642,38 +611,31 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
   return pack(header, entries, footer);
 }
 
-// The football OVER RANKING: ranked by f (Score 2 x total scored), highest first.
-// Matches with f below 3.00 are removed (3.00 stays). The brackets are (f)(P), then a star by the
-// star rule, then ❤️ when C is 65 or more (65 included).
-// Then the h list, then the two P+Q h lists (f 4.00 to 4.99, f 3.00 to 3.99).
+// The football OVER section: two lists.
+//   List 1, OVER (P 75+): only the matches with P of 75 or more (75 included), ranked by P,
+//   highest first. Each line is just the match and its P (1 decimal).
+//   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by Final t
+//   (tH + tA), highest first. Each line is the match with its home:away next to it.
 function overMessages(title: string, items: OverItem[]): string[] {
-  if (items.length === 0) return ['OVER RANKING (f, highest first) - ' + title + ' (0)\nNone'];
+  // List 1
+  const p75 = items
+    .filter((m) => m.p !== null && m.p >= 75 - 1e-9)
+    .sort((a, b) => (b.p as number) - (a.p as number) || a.order - b.order);
+  const header1 = 'OVER (P 75+) - ' + title + ' (' + p75.length + ')';
+  const list1 =
+    p75.length === 0
+      ? [header1 + '\nNone']
+      : pack(header1, p75.map((m, i) => i + 1 + ') ' + m.name + ' (' + (m.p as number).toFixed(1) + ')'), '');
 
-  const kept = items.filter((m) => m.fH >= 300);
-  const removed = items.length - kept.length;
-  const header = 'OVER RANKING (f, highest first) - ' + title + ' (' + kept.length + ')';
-  const footer = removed > 0 ? removed + ' match(es) with f below 3.00 are not listed.' : '';
+  // List 2
+  const f3 = items.filter((m) => m.fh + m.fa >= 3).sort((a, b) => b.ft - a.ft || a.order - b.order);
+  const header2 = 'OVER 2 (Final home + away 3+) - ' + title + ' (' + f3.length + ')';
+  const list2 =
+    f3.length === 0
+      ? [header2 + '\nNone']
+      : pack(header2, f3.map((m, i) => i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa), '');
 
-  let first: string[];
-  if (kept.length === 0) {
-    first = [header + '\nNone' + (footer ? '\n\n' + footer : '')];
-  } else {
-    const sorted = kept.slice().sort((a, b) => b.fH - a.fH || a.order - b.order);
-    const entries = sorted.map(
-      (m, i) =>
-        i + 1 + ') ' + m.name + ' (' + (m.fH / 100).toFixed(2) + ')' +
-        (m.p !== null ? '(' + m.p.toFixed(1) + ')' : '') +
-        (overStar(m.fH, m.p) ? ' ⭐' : '') +
-        (m.c65 ? ' ❤️' : '') +
-        '\nt ' + (m.tHundredths / 100).toFixed(2) +
-        ' | Score 2 ' + m.score2.toFixed(3) + (m.extra ? '\n' + m.extra : '')
-    );
-    first = pack(header, entries, footer);
-  }
-  return first
-    .concat(hListMessages(title, items))
-    .concat(pqListMessages(title, items, 400, 499, '4.00-4.99'))
-    .concat(pqListMessages(title, items, 300, 399, '3.00-3.99'));
+  return list1.concat(list2);
 }
 
 // The basketball OVER RANKING: one single list, highest Score first, then the h list.
@@ -760,8 +722,8 @@ export async function rankCompetition(
     if (fx.error) return { ok: false, error: 'could not read the fixtures' };
     const rows = (fx.data ?? []) as unknown as FxRow[];
 
-    const sides: Side[] = [];
-    const rxItems: RxItem[] = [];
+    let valid = 0;
+    const rateItems: RateItem[] = [];
     const draws: DrawEntry[] = [];
     const ggItems: GgEntry[] = [];
     const teamOvers: TeamOverItem[] = [];
@@ -780,6 +742,7 @@ export async function rankCompetition(
         notRanked.push(r.home_name + ' - ' + r.away_name + ': unreadable averages');
         return;
       }
+      valid++;
       const hsH = hundredths(hs);
       const hcH = hundredths(hc);
       const asH = hundredths(as);
@@ -787,31 +750,20 @@ export async function rankCompetition(
       const when = kickoff(r.match_date);
       const hp = homePoint(hs, hc, as, ac);
       const ap = awayPoint(hs, hc, as, ac);
-      sides.push({
-        team: r.home_name,
-        point: hp,
-        line: 'Home vs ' + r.away_name,
-        extra: when,
-        order: i * 2,
-      });
-      sides.push({
-        team: r.away_name,
-        point: ap,
-        line: 'Away at ' + r.home_name,
-        extra: when,
-        order: i * 2 + 1,
-      });
-      const q = rxQualifies(hsH, hcH, asH, acH);
-      const sup = support(hsH, hcH, asH, acH);
-      const rxTick = sup !== null && sup.big;
-      const xy = score2Xy(hsH, hcH, asH, acH);
-      const hr = heartRates(hsH, hcH, asH, acH);
+
+      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more.
       const bm = boomQualifies(hsH, hcH, asH, acH);
-      if (q.home) {
-        rxItems.push({ team: r.home_name, rx: hp / ap, tick: rxTick, star: xy.x > xy.y, boom: bm.home, heart: hr !== null && hr.home, heartRate: hr !== null ? hr.rateHome : null, line: 'Home vs ' + r.away_name, extra: when, order: i * 2 });
-      }
-      if (q.away) {
-        rxItems.push({ team: r.away_name, rx: ap / hp, tick: rxTick, star: xy.y > xy.x, boom: bm.away, heart: hr !== null && hr.away, heartRate: hr !== null ? hr.rateAway : null, line: 'Away at ' + r.home_name, extra: when, order: i * 2 + 1 });
+      const sr = studyRate(hsH, hcH, asH, acH);
+      if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
+        const isHome = sr.side === 'Home';
+        rateItems.push({
+          team: isHome ? r.home_name : r.away_name,
+          rate: sr.rate,
+          boom: isHome ? bm.home : bm.away,
+          line: isHome ? 'Home vs ' + r.away_name : 'Away at ' + r.home_name,
+          extra: when,
+          order: i,
+        });
       }
       if (isDraw(hsH, hcH, asH, acH)) {
         const info = drawInfo(hsH, hcH, asH, acH);
@@ -856,7 +808,9 @@ export async function rankCompetition(
         score2: overScore2(hs, hc, as, ac),
         fH,
         p: pValue(fH / 100, newScore(hs, hc, as, ac)),
-        c65: cAtLeast65(hsH, hcH, asH, acH),
+        fh: finalSide(hsH, acH),
+        fa: finalSide(asH, hcH),
+        ft: finalT300(hsH, acH) + finalT300(asH, hcH),
         extra: when,
         order: i,
       });
@@ -865,13 +819,10 @@ export async function rankCompetition(
     const footerParts: string[] = [];
     if (notRanked.length > 0) footerParts.push('NOT RANKED:\n' + notRanked.join('\n'));
     footerParts.push('Rule-based order from the formula. No accuracy is promised.');
-    const top = Math.floor(sides.length / 2);
-    const header = 'RANKING - ' + name + ' (top ' + top + ' of ' + sides.length + ' sides)';
-    if (sides.length === 0) {
-      return { ok: true, messages: [header + '\n\nNo stored match has averages yet.\n\n' + footerParts.join('\n\n')] };
+    if (valid === 0) {
+      return { ok: true, messages: ['RANKING - ' + name + '\n\nNo stored match has averages yet.\n\n' + footerParts.join('\n\n')] };
     }
-    const messages = pack(header, rankedEntries(sides), footerParts.join('\n\n'))
-      .concat(rxMessages(name, rxItems))
+    const messages = rateMessages(name, rateItems, footerParts.join('\n\n'))
       .concat(drawMessages(name, draws))
       .concat(ggMessages(name, ggItems))
       .concat(teamOverMessages(name, teamOvers))
@@ -903,8 +854,9 @@ function isBasketball(league: string | null): boolean {
 
 // Ranks one group of pasted matches: football (basketball = false) or basketball (true).
 function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
-  const sides: Side[] = [];
+  let valid = 0;
   const rxItems: RxItem[] = [];
+  const rateItems: RateItem[] = [];
   const draws: DrawEntry[] = [];
   const ggItems: GgEntry[] = [];
   const teamOvers: TeamOverItem[] = [];
@@ -921,6 +873,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       unreadable.push(r.name);
       return;
     }
+    valid++;
     const [hs, hc, as, ac] = nums.map(round2);
     const hsH = hundredths(hs);
     const hcH = hundredths(hc);
@@ -932,58 +885,60 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
     const league = r.league ? r.league.replace(/^basketball\s*\|?\s*/i, '').trim() : '';
     const hp = homePoint(hs, hc, as, ac);
     const ap = awayPoint(hs, hc, as, ac);
-    sides.push({
-      team: homeName,
-      point: hp,
-      line: 'Home vs ' + awayName,
-      extra: league,
-      order: i * 2,
-    });
-    sides.push({
-      team: awayName,
-      point: ap,
-      line: 'Away at ' + homeName,
-      extra: league,
-      order: i * 2 + 1,
-    });
-    const q = rxQualifies(hsH, hcH, asH, acH);
-    const sup = support(hsH, hcH, asH, acH);
-    const rxTick = sup !== null && sup.big;
-    const xy = score2Xy(hsH, hcH, asH, acH);
-    const hr = heartRates(hsH, hcH, asH, acH);
     const bm = boomQualifies(hsH, hcH, asH, acH);
-    if (q.home) {
-      rxItems.push({ team: homeName, rx: hp / ap, tick: rxTick, star: xy.x > xy.y, boom: bm.home, heart: hr !== null && hr.home, heartRate: hr !== null ? hr.rateHome : null, line: 'Home vs ' + awayName, extra: league, order: i * 2 });
-    }
-    if (q.away) {
-      rxItems.push({ team: awayName, rx: ap / hp, tick: rxTick, star: xy.y > xy.x, boom: bm.away, heart: hr !== null && hr.away, heartRate: hr !== null ? hr.rateAway : null, line: 'Away at ' + homeName, extra: league, order: i * 2 + 1 });
-    }
-    if (!basketball && isDraw(hsH, hcH, asH, acH)) {
-      const info = drawInfo(hsH, hcH, asH, acH);
-      draws.push({
-        label: r.name,
-        home: hp,
-        away: ap,
-        diff: Math.abs(hp - ap),
-        tick: info.tick,
-        tag: info.tag,
-        extra: league,
-        order: i,
-      });
-    }
-    if (!basketball && ggOverQualifies(hsH, hcH, asH, acH)) {
-      const np = newScoreParts(hs, hc, as, ac);
-      ggItems.push({
-        label: r.name,
-        home: np.home,
-        away: np.away,
-        sum: np.home + np.away,
-        extra: league,
-        order: i,
-      });
-    }
-    // TEAM OVER 1.5 (football only): a team whose Neo is 2 or more (800 or more in 1/400, exact).
-    if (!basketball) {
+
+    if (basketball) {
+      // Basketball keeps the RX 2+ section as it was.
+      const q = rxQualifies(hsH, hcH, asH, acH);
+      const sup = support(hsH, hcH, asH, acH);
+      const rxTick = sup !== null && sup.big;
+      const xy = score2Xy(hsH, hcH, asH, acH);
+      const hr = heartRates(hsH, hcH, asH, acH);
+      if (q.home) {
+        rxItems.push({ team: homeName, rx: hp / ap, tick: rxTick, star: xy.x > xy.y, boom: bm.home, heart: hr !== null && hr.home, heartRate: hr !== null ? hr.rateHome : null, line: 'Home vs ' + awayName, extra: league, order: i * 2 });
+      }
+      if (q.away) {
+        rxItems.push({ team: awayName, rx: ap / hp, tick: rxTick, star: xy.y > xy.x, boom: bm.away, heart: hr !== null && hr.away, heartRate: hr !== null ? hr.rateAway : null, line: 'Away at ' + homeName, extra: league, order: i * 2 + 1 });
+      }
+    } else {
+      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more.
+      const sr = studyRate(hsH, hcH, asH, acH);
+      if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
+        const isHome = sr.side === 'Home';
+        rateItems.push({
+          team: isHome ? homeName : awayName,
+          rate: sr.rate,
+          boom: isHome ? bm.home : bm.away,
+          line: isHome ? 'Home vs ' + awayName : 'Away at ' + homeName,
+          extra: league,
+          order: i,
+        });
+      }
+      if (isDraw(hsH, hcH, asH, acH)) {
+        const info = drawInfo(hsH, hcH, asH, acH);
+        draws.push({
+          label: r.name,
+          home: hp,
+          away: ap,
+          diff: Math.abs(hp - ap),
+          tick: info.tick,
+          tag: info.tag,
+          extra: league,
+          order: i,
+        });
+      }
+      if (ggOverQualifies(hsH, hcH, asH, acH)) {
+        const np = newScoreParts(hs, hc, as, ac);
+        ggItems.push({
+          label: r.name,
+          home: np.home,
+          away: np.away,
+          sum: np.home + np.away,
+          extra: league,
+          order: i,
+        });
+      }
+      // TEAM OVER 1.5: a team whose Neo is 2 or more (800 or more in 1/400, exact).
       const neo = neoParts400(hsH, hcH, asH, acH);
       if (neo.home >= 800) {
         teamOvers.push({ team: homeName, neo: neo.home / 400, line: 'Home vs ' + awayName, extra: league, order: i * 2 });
@@ -1003,7 +958,9 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       score2: overScore2(hs, hc, as, ac),
       fH,
       p: pValue(fH / 100, newScore(hs, hc, as, ac)),
-      c65: cAtLeast65(hsH, hcH, asH, acH),
+      fh: finalSide(hsH, acH),
+      fa: finalSide(asH, hcH),
+      ft: finalT300(hsH, acH) + finalT300(asH, hcH),
       extra: league,
       order: i,
     });
@@ -1012,25 +969,20 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
   const footerParts: string[] = [];
   if (unreadable.length > 0) footerParts.push('Could not read: ' + unreadable.join(', '));
   footerParts.push('Rule-based order from the formula. No accuracy is promised.');
-  const top = Math.floor(sides.length / 2);
   const label = basketball ? 'basketball pasted matches' : 'pasted matches';
-  const header =
-    (basketball ? 'BASKETBALL RANKING - pasted matches' : 'RANKING - pasted matches') +
-    ' (top ' + top + ' of ' + sides.length + ' sides)';
-  if (sides.length === 0) {
-    return [header + '\n\nNo stored match could be read.\n\n' + footerParts.join('\n\n')];
+  if (valid === 0) {
+    const head = basketball ? 'BASKETBALL RANKING - pasted matches' : 'RANKING - pasted matches';
+    return [head + '\n\nNo stored match could be read.\n\n' + footerParts.join('\n\n')];
   }
-  let out = pack(header, rankedEntries(sides), footerParts.join('\n\n')).concat(rxMessages(label, rxItems));
+  const footer = footerParts.join('\n\n');
   if (basketball) {
-    out = out.concat(overBasketballMessages('pasted matches', overs));
-  } else {
-    out = out
-      .concat(drawMessages(label, draws))
-      .concat(ggMessages(label, ggItems))
-      .concat(teamOverMessages(label, teamOvers))
-      .concat(overMessages(label, overs));
+    return rxMessages(label, rxItems, footer).concat(overBasketballMessages('pasted matches', overs));
   }
-  return out;
+  return rateMessages(label, rateItems, footer)
+    .concat(drawMessages(label, draws))
+    .concat(ggMessages(label, ggItems))
+    .concat(teamOverMessages(label, teamOvers))
+    .concat(overMessages(label, overs));
 }
 
 export function rankPasted(rows: PastedRow[]): string[] {
