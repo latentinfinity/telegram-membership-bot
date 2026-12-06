@@ -13,6 +13,12 @@
 //   The side gets a 💥 when its Neo rate is 2 or more (Home side: Neo Home / Neo Away, Away side:
 //   Neo Away / Neo Home, 2 included, needs the opposing part above 0). 💥 is the symbol that the
 //   tracking says pushes the accuracy (Rate 1.6+ with 💥 won 72%, without 56%).
+//   The side gets a 🎯 when its shot value is 57 or more (57 included), from shotAtLeast:
+//     Home: a = (hs * (1/hc) * ac * (1/as))^(1/4),  x = a / (1 + a) * 100
+//     Away: b = (as * (1/ac) * hc * (1/hs))^(1/4),  y = b / (1 + b) * 100
+//   (b = 1 / a, so x + y = 100.) Home supported side: 🎯 when x >= 57. Away supported side: 🎯 when
+//   y >= 57. If the 57+ side is the other team, the supported side gets no 🎯. Exact integer maths.
+//   (The Over 2 list below also uses 🎯, with a different meaning.)
 //   A match with a zero average (hs, hc, as or ac) has no rate and is left out. Exact integer maths.
 // RX 2+ (BASKETBALL only, kept as it was): Home rx = Home point / Away point,
 //   Away rx = Away point / Home point. A side qualifies when its rx is 2 or more
@@ -60,6 +66,7 @@
 //   one is a scored average and the other is a conceded average. No 🎯 when both bigger values are
 //   scored (hs > ac and as > hc) or both are conceded (ac > hs and hc > as). A pair that is exactly
 //   equal has no bigger value, so the match gets no 🎯. Exact integer maths.
+// VX (tracking only, not shown in the ranking yet): n = (hs*hc*as*ac)^(1/4), vx = n / (1 + n) * 100.
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -71,10 +78,13 @@
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300 and mixedBigger.
+// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, mixedBigger and shotAtLeast.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
+
+// The cut for the 🎯 of the RATE 1.6+ list: x (home) or y (away) of 57 or more.
+const SHOT_CUT = 57;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -144,6 +154,32 @@ export function boomQualifies(hsH: number, hcH: number, asH: number, acH: number
     home: n.away > 0 && n.home >= 2 * n.away,
     away: n.home > 0 && n.away >= 2 * n.home,
   };
+}
+
+// SHOT test (the 🎯 of the RATE 1.6+ list), exact integer maths, averages in hundredths.
+//   Home: a = (hs * (1/hc) * ac * (1/as))^(1/4),  x = a / (1 + a) * 100
+//   Away: b = (as * (1/ac) * hc * (1/hs))^(1/4),  y = b / (1 + b) * 100     (b = 1/a, so x + y = 100)
+//   x >= p  <=>  a >= p / (100 - p)  <=>  a^4 >= (p / (100 - p))^4. With a^4 = (hsH*acH) / (hcH*asH)
+//   (the hundredths cancel), that is:
+//     home: hsH * acH * (100 - p)^4 >= hcH * asH * p^4   (needs hcH > 0 and asH > 0)
+//     away: asH * hcH * (100 - p)^4 >= acH * hsH * p^4   (needs acH > 0 and hsH > 0)
+//   A formula that divides by 0 (1/hc, 1/as, 1/ac or 1/hs) has no result: false.
+//   p is a whole number from 51 to 99.
+export function shotAtLeast(
+  hsH: number,
+  hcH: number,
+  asH: number,
+  acH: number,
+  p: number
+): { home: boolean; away: boolean } {
+  const B = (n: number) => BigInt(n);
+  const q = B(100 - p);
+  const q4 = q * q * q * q;
+  const pp = B(p);
+  const p4 = pp * pp * pp * pp;
+  const home = hcH > 0 && asH > 0 && B(hsH) * B(acH) * q4 >= B(hcH) * B(asH) * p4;
+  const away = acH > 0 && hsH > 0 && B(asH) * B(hcH) * q4 >= B(acH) * B(hsH) * p4;
+  return { home, away };
 }
 
 // 🎯 test for a match of the OVER 2 list, exact integer maths, averages in hundredths.
@@ -359,6 +395,7 @@ type RateItem = {
   team: string; // the supported side (the side with the bigger t)
   rate: number;
   boom: boolean; // 💥: the side's Neo rate is 2 or more
+  shot: boolean; // 🎯: the side's own shot value (x for home, y for away) is 57 or more
   line: string;
   extra: string;
   order: number;
@@ -513,7 +550,8 @@ function pack(header: string, entries: string[], footer: string): string[] {
 
 // The RATE 1.6+ section (football only): the supported side of every match with Rate 1.6 or more,
 // one list, highest rate first. Formatted like the old WIN list: team name, rate (3 decimals),
-// Home vs / Away at, then the date or league. 💥 after the name when the side's Neo rate is 2+.
+// Home vs / Away at, then the date or league. 💥 after the name when the side's Neo rate is 2+,
+// then 🎯 when the side's own shot value (x for home, y for away) is 57 or more.
 // The footer carries the notes (not ranked matches, no accuracy promised).
 function rateMessages(title: string, items: RateItem[], footer: string): string[] {
   const header = 'RATE 1.6+ - ' + title + ' (' + items.length + ')';
@@ -521,7 +559,7 @@ function rateMessages(title: string, items: RateItem[], footer: string): string[
   const sorted = items.slice().sort((a, b) => b.rate - a.rate || a.order - b.order);
   const entries = sorted.map(
     (x, i) =>
-      i + 1 + ') ' + x.team + (x.boom ? ' 💥' : '') + '   rate ' + x.rate.toFixed(3) +
+      i + 1 + ') ' + x.team + (x.boom ? ' 💥' : '') + (x.shot ? ' 🎯' : '') + '   rate ' + x.rate.toFixed(3) +
       '\n' + x.line + (x.extra ? '\n' + x.extra : '')
   );
   return pack(header, entries, footer);
@@ -795,8 +833,10 @@ export async function rankCompetition(
       const hp = homePoint(hs, hc, as, ac);
       const ap = awayPoint(hs, hc, as, ac);
 
-      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more.
+      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more,
+      // 🎯 when its own shot value (x for home, y for away) is 57 or more.
       const bm = boomQualifies(hsH, hcH, asH, acH);
+      const sh = shotAtLeast(hsH, hcH, asH, acH, SHOT_CUT);
       const sr = studyRate(hsH, hcH, asH, acH);
       if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
         const isHome = sr.side === 'Home';
@@ -804,6 +844,7 @@ export async function rankCompetition(
           team: isHome ? r.home_name : r.away_name,
           rate: sr.rate,
           boom: isHome ? bm.home : bm.away,
+          shot: isHome ? sh.home : sh.away,
           line: isHome ? 'Home vs ' + r.away_name : 'Away at ' + r.home_name,
           extra: when,
           order: i,
@@ -945,7 +986,9 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
         rxItems.push({ team: awayName, rx: ap / hp, tick: rxTick, star: xy.y > xy.x, boom: bm.away, heart: hr !== null && hr.away, heartRate: hr !== null ? hr.rateAway : null, line: 'Away at ' + homeName, extra: league, order: i * 2 + 1 });
       }
     } else {
-      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more.
+      // RATE 1.6+: the supported side (bigger t), 💥 when its Neo rate is 2 or more,
+      // 🎯 when its own shot value (x for home, y for away) is 57 or more.
+      const sh = shotAtLeast(hsH, hcH, asH, acH, SHOT_CUT);
       const sr = studyRate(hsH, hcH, asH, acH);
       if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
         const isHome = sr.side === 'Home';
@@ -953,6 +996,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
           team: isHome ? homeName : awayName,
           rate: sr.rate,
           boom: isHome ? bm.home : bm.away,
+          shot: isHome ? sh.home : sh.away,
           line: isHome ? 'Home vs ' + awayName : 'Away at ' + homeName,
           extra: league,
           order: i,
