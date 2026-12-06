@@ -26,6 +26,7 @@
 //   bigger values (hs vs ac, as vs hc) are not from the same side, with and without 🎯.
 //   OVER P: P 75+ (the ranking's OVER list) and P 80+ -> Over 3.5 and Over 2.5.
 //   f 4+ BY P TIER: matches with f 4.00 or more split by P (below 80, 80+, 83+, 85+, 90+).
+//   FOUR-NUMBER SCORE (FS): FS 60+ -> Over 2.5. FS = 100 x (I + D) / 2 (see fourScoreFS below).
 //   f BANDS and h LIST: see the blocks below.
 //   Every threshold includes its own number. A group under about 60 matches can swing by 12 points.
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -108,6 +109,28 @@ function pValue(a: number, b: number): number | null {
   const s = Math.sqrt(ab);
   const p = (100 * s) / (1 + s);
   return isFinite(p) ? p : null;
+}
+
+// FS = the four-number score (named FS so it does not clash with P, Q, C, D, S, T, X, Y, f, h).
+//   S = (hs*hc*as*ac)^(1/4),  I = S / (1 + S)
+//   R = max - min of the four numbers (R = 0 gives D = 0.5)
+//   DA = (hs - ac) / R,  DB = (hc - as) / R,  B = DA * DB
+//   D = 0.5 + 0.5 * sign(B) * sqrt(|B|)  (B = 0 gives D = 0.5)
+//   FS = 100 * (I + D) / 2, always between 0 and 100.
+// null when hs, hc, as or ac is 0 or below (no result), same as the other formulas here.
+function fourScoreFS(hs: number, hc: number, as: number, ac: number): number | null {
+  if (!(hs > 0 && hc > 0 && as > 0 && ac > 0)) return null;
+  const s = Math.pow(hs * hc * as * ac, 0.25);
+  const i = s / (1 + s);
+  const r = Math.max(hs, hc, as, ac) - Math.min(hs, hc, as, ac);
+  let d = 0.5;
+  if (r > 0) {
+    const b = ((hs - ac) / r) * ((hc - as) / r);
+    if (b > 0) d = 0.5 + 0.5 * Math.sqrt(b);
+    else if (b < 0) d = 0.5 - 0.5 * Math.sqrt(-b);
+  }
+  const fs = (100 * (i + d)) / 2;
+  return isFinite(fs) ? fs : null;
 }
 
 // C: A = (6/7)*min(ac,hc) + (1/7)*max(ac,hc), B = (6/7)*min(as,hs) + (1/7)*max(as,hs).
@@ -442,6 +465,8 @@ export async function trackMessages(
     const tier83 = newBand(); // f 4+ and P 83+
     const tier85 = newBand(); // f 4+ and P 85+
     const tier90 = newBand(); // f 4+ and P 90+
+    const fs60Over25 = newWin(); // FS 60+ -> Over 2.5 (3+ goals)
+    let fsNoResult = 0; // matches with a zero average (no FS result)
     let matches = 0;
     let overCount = 0;
     let over15Count = 0;
@@ -647,6 +672,15 @@ export async function trackMessages(
         }
       }
 
+      // FOUR-NUMBER SCORE FS: FS 60+ (60 included) -> Over 2.5 (3+ goals).
+      // A zero average = no FS result (counted apart, not in the group).
+      const fsScore = fourScoreFS(hs, hc, as, ac);
+      if (fsScore === null) {
+        fsNoResult++;
+      } else if (fsScore >= 60 - 1e-9) {
+        addWin(fs60Over25, goals >= 3);
+      }
+
       // f bands: 5+ (5.00 and above), 4+ (4.00 to 4.99), 3+ (3.00 to 3.99).
       if (fH >= 500) {
         f5.n++;
@@ -793,6 +827,11 @@ export async function trackMessages(
     out.push(tierLine('P 85+', tier85));
     out.push(tierLine('P 90+', tier90));
     out.push('');
+    out.push('FOUR-NUMBER SCORE FS (FS = 100 x (I + D) / 2; FS 60+)');
+    out.push('FS 60+: ' + fs60Over25.n + ' matches of ' + matches + ' tracked');
+    out.push('  Over 2.5: ' + fpct(fs60Over25.won, fs60Over25.n));
+    if (fsNoResult > 0) out.push('No FS result (a zero average): ' + fsNoResult + ' matches');
+    out.push('');
     out.push('Lift = winners avg / (winners avg + others avg) x 100. 50 = no difference. Draw: a draw has a SMALL difference, so a lift below 50 is the good sign there.');
     out.push('Symbols: ✅ = D2 3+ (D2 = |X - Y|, X = hs/hc + ac/as, Y = as/ac + hc/hs). ⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
     out.push('RX 2+ by number of symbols = how many of ✅ ⭐ ❤️ 💥 an RX 2+ side has. RX 2+ by rx size = rx from 2 up to 3, from 3 up to 4, and 4 or more, each split by with / without ❤️.');
@@ -803,6 +842,7 @@ export async function trackMessages(
     out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5. Final home:away = each side ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) rounded to the nearest whole number (0.5 goes up); Final total = home + away. The Final total groups overlap (3+ holds 3 and 4+).');
     out.push('🎯 (OVER 2 list) = compare hs with ac and as with hc and look at which is bigger in each pair. 🎯 when the two bigger values are from different sides (one scored, one conceded). No 🎯 when both bigger values are scored or both are conceded, or when a pair is exactly equal. Final total 3+ with / without 🎯 splits the OVER 2 list.');
     out.push('f 4+ by P tier: the tiers from P 80+ upwards overlap (a match with P 90+ is also in P 85+, 83+ and 80+). P below 80 is the rest of f 4+. P 75+ holds P 80+.');
+    out.push('FS: S = (hs x hc x as x ac)^(1/4), I = S / (1 + S). R = biggest minus smallest of the four numbers. DA = (hs - ac) / R, DB = (hc - as) / R, B = DA x DB. D = 0.5 + 0.5 x sign(B) x square root of |B| (0.5 when B = 0 or R = 0). FS = 100 x (I + D) / 2. D is above 0.5 when the bigger number of A and the bigger number of B sit on opposite sides, below 0.5 when on the same side. FS 60+ = 60 included. Over 2.5 = 3+ goals. A match with a zero average has no FS and is not counted in the group.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals. The C groups can overlap each other and the f bands. A group under about 60 matches can swing by about 12 points, so do not chase small gaps.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
     // Telegram refuses a message over 4096 characters: send the text as several messages.
