@@ -52,10 +52,9 @@
 // FINAL (home:away): a predicted score. Home: a = (1/3)*max(hs,ac), b = (2/3)*min(hs,ac),
 //   tH = a + b, c = min(hs,ac)/max(hs,ac), d = tH*c, home = d rounded to the nearest whole number
 //   (0.5 up). Away: the same with (as,hc). If max is 0 the side is 0. Exact integer maths.
-//   t = tH + tA (before the c factor and before rounding), used to order list 2.
-// OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), each entry
-//   is the match with its home:away next to it, then the date or league line underneath, ranked by
-//   t, highest first.
+// OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), ranked by
+//   P, highest first (a match with no P goes last). Each entry is the match with its home:away next
+//   to it, then the date or league line underneath.
 //   🎯 on a match of this list (mixedBigger): home pair = hs against ac, away pair = as against hc.
 //   Look at which is bigger in each pair. 🎯 when the two bigger values are NOT from the same side:
 //   one is a scored average and the other is a conceded average. No 🎯 when both bigger values are
@@ -213,7 +212,7 @@ export function finalSide(xH: number, yH: number): number {
 
 // FINAL t, one side, as an exact integer in 1/300: tH (or tA) = (M + 2m) / 300 with M = max and
 // m = min of the side's two averages in hundredths. The match t = tH + tA is the sum of the two
-// sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050.
+// sides, so t = (that sum) / 300: 3 = 900, 3.5 = 1050. (Used by lib/fd/track.ts.)
 export function finalT300(xH: number, yH: number): number {
   return Math.max(xH, yH) + 2 * Math.min(xH, yH);
 }
@@ -401,7 +400,6 @@ type OverItem = {
   p: number | null; // P from f and NeoSum (null = not usable)
   fh: number; // Final home (whole number)
   fa: number; // Final away (whole number)
-  ft: number; // Final t = tH + tA in 1/300 (exact)
   mix: boolean; // 🎯: the two bigger values (hs vs ac, as vs hc) are not from the same side
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
@@ -636,9 +634,10 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 // The football OVER section: two lists. Every entry keeps its date or league line underneath.
 //   List 1, OVER (P 75+): only the matches with P of 75 or more (75 included), ranked by P,
 //   highest first. Each entry is the match with its P (1 decimal), then the date or league.
-//   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by Final t
-//   (tH + tA), highest first. Each entry is the match with its home:away next to it, then 🎯 when
-//   the two bigger values (hs vs ac, as vs hc) are not from the same side, then the date or league.
+//   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
+//   highest first (a match with no P goes last). Each entry is the match with its home:away next to
+//   it, then 🎯 when the two bigger values (hs vs ac, as vs hc) are not from the same side, then the
+//   date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -657,8 +656,15 @@ function overMessages(title: string, items: OverItem[]): string[] {
           ''
         );
 
-  // List 2
-  const f3 = items.filter((m) => m.fh + m.fa >= 3).sort((a, b) => b.ft - a.ft || a.order - b.order);
+  // List 2: ranked by P, highest first; a match with no P goes last.
+  const f3 = items
+    .filter((m) => m.fh + m.fa >= 3)
+    .sort((a, b) => {
+      if (a.p !== null && b.p !== null) return b.p - a.p || a.order - b.order;
+      if (a.p !== null) return -1;
+      if (b.p !== null) return 1;
+      return a.order - b.order;
+    });
   const header2 = 'OVER 2 (Final home + away 3+) - ' + title + ' (' + f3.length + ')';
   const list2 =
     f3.length === 0
@@ -848,7 +854,6 @@ export async function rankCompetition(
         p: pValue(fH / 100, newScore(hs, hc, as, ac)),
         fh: finalSide(hsH, acH),
         fa: finalSide(asH, hcH),
-        ft: finalT300(hsH, acH) + finalT300(asH, hcH),
         mix: mixedBigger(hsH, hcH, asH, acH),
         extra: when,
         order: i,
@@ -999,7 +1004,6 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       p: pValue(fH / 100, newScore(hs, hc, as, ac)),
       fh: finalSide(hsH, acH),
       fa: finalSide(asH, hcH),
-      ft: finalT300(hsH, acH) + finalT300(asH, hcH),
       mix: mixedBigger(hsH, hcH, asH, acH),
       extra: league,
       order: i,
