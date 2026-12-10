@@ -17,7 +17,7 @@
 //   -> how often the predicted side (bigger t) won, split inside / outside RX 2+.
 //   RATE 1.6+ BY SYMBOL: for the predicted side of every Rate 1.6+ match, with and without each of
 //   ✅ ⭐ ❤️ 💥 🎯: how often it won. This shows which symbol pushes the accuracy.
-//   🎯 (shot) = the side's own shot value is 57 or more (shotAtLeast from ranking.ts):
+//   🎯 on the Rate list (shot) = the side's own shot value is 57 or more (shotAtLeast from ranking.ts):
 //     home a = (hs*(1/hc)*ac*(1/as))^(1/4), x = a/(1+a)*100; away b = (as*(1/ac)*hc*(1/hs))^(1/4),
 //     y = b/(1+b)*100. (b = 1/a, so x + y = 100.)
 //   DOUBLE CHANCE: the supported side (bigger t) wins OR the match is a draw. Tracked for Rate 1.6+,
@@ -26,15 +26,15 @@
 //   65): how often that side won, split by whether it is the Rate 1.6+ supported side.
 //   N CHECK (the OVER 2 list): n = (hs*hc*as*ac)^(1/4). Final total (predicted home + away) exactly 3:
 //   n above 1.5 against n of 1.5 or less -> Over 1.5 (2+ goals). Final total above 3 (4 or more): n above 2
-//   against n of 2 or less -> Over 2.5 (3+ goals). Exact integer maths on n^4 (n^4 = the product of the
-//   four averages): n > 1.5 <=> product > 81/16, n > 2 <=> product > 16.
+//   against n of 2 or less -> Over 2.5 (3+ goals). Exact integer maths (nAbove15, nAbove2 from ranking.ts).
+//   🎯 on the Over 2 list = the n check qualifies: Final total 3 with n > 1.5, or Final total 4+ with n > 2.
+//   The FINAL home:away block splits the OVER 2 list by this 🎯 (with / without).
 //   TEAM OVER 1.5: every side whose own Neo is 2 or more: scored 2+ goals / won the match.
 //   C: C > 60 and f 3+ -> Over 2.5. C >= 65 and f 4+ -> Over 3.5.
 //   FINAL t: t from 3 to 3.5 (both included) -> Over 2.5. t above 3.5 -> Over 3.5.
 //   FINAL home:away: each side rounded to a whole number (finalSide from ranking.ts).
 //   Final total (home + away) of 3 or more (the ranking's OVER 2 list), exactly 3, and 4 or more:
-//   Over 2.5 and Over 3.5. The OVER 2 list is also split by 🎯 (mixedBigger from ranking.ts): the two
-//   bigger values (hs vs ac, as vs hc) are not from the same side, with and without 🎯.
+//   Over 2.5 and Over 3.5.
 //   OVER P: P 75+ (the ranking's OVER list) and P 80+ -> Over 3.5 and Over 2.5.
 //   f 4+ BY P TIER: matches with f 4.00 or more split by P (below 80, 80+, 83+, 85+, 90+).
 //   f BANDS and h LIST: see the blocks below.
@@ -55,8 +55,9 @@ import {
   studyRate,
   finalSide,
   finalT300,
-  mixedBigger,
   shotAtLeast,
+  nAbove15,
+  nAbove2,
 } from '@/lib/fd/ranking';
 
 const PAGE = 1000;
@@ -122,18 +123,6 @@ function pValue(a: number, b: number): number | null {
   const s = Math.sqrt(ab);
   const p = (100 * s) / (1 + s);
   return isFinite(p) ? p : null;
-}
-
-// N CHECK. n = (hs*hc*as*ac)^(1/4), so n^4 = hs*hc*as*ac. With the averages in hundredths the product
-// of the four hundredths values is n^4 x 100,000,000 (1e8). Exact integer tests, no decimals:
-//   n > 1.5  <=>  n^4 > 81/16   <=>  product * 16 > 81 x 1e8 = 8,100,000,000
-//   n > 2    <=>  n^4 > 16      <=>  product > 16 x 1e8 = 1,600,000,000
-// A zero average makes the product 0, so n = 0: it falls in the "or less" group.
-function nAbove15(hsH: number, hcH: number, asH: number, acH: number): boolean {
-  return hsH * hcH * asH * acH * 16 > 8100000000;
-}
-function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boolean {
-  return hsH * hcH * asH * acH > 1600000000;
 }
 
 // C: A = (6/7)*min(ac,hc) + (1/7)*max(ac,hc), B = (6/7)*min(as,hs) + (1/7)*max(as,hs).
@@ -481,7 +470,7 @@ export async function trackMessages(
     const finalTot3Plus = newBand(); // Final total (home + away) 3 or more (the OVER 2 list)
     const finalTot3 = newBand(); // Final total exactly 3
     const finalTot4Plus = newBand(); // Final total 4 or more
-    const finalMix = newBand(); // OVER 2 list matches with 🎯 (the two bigger values from different sides)
+    const finalMix = newBand(); // OVER 2 list matches with 🎯 (the n check qualifies)
     const finalNoMix = newBand(); // OVER 2 list matches without 🎯
     const p75 = newBand(); // P 75+ (the OVER list)
     const pOver35 = newWin(); // P 80+ -> Over 3.5
@@ -645,12 +634,14 @@ export async function trackMessages(
       }
 
       // FINAL home:away: each side rounded to a whole number. Total 3 or more (the OVER 2 list),
-      // exactly 3, and 4 or more. The OVER 2 list is also split by 🎯 (the two bigger values, hs vs ac
-      // and as vs hc, are not from the same side).
+      // exactly 3, and 4 or more. The OVER 2 list is also split by its 🎯: Final total 3 with n > 1.5,
+      // or Final total 4+ with n > 2.
       const finalTotal = finalSide(hsH, acH) + finalSide(asH, hcH);
+      const overTarget =
+        (finalTotal === 3 && nAbove15(hsH, hcH, asH, acH)) || (finalTotal >= 4 && nAbove2(hsH, hcH, asH, acH));
       if (finalTotal >= 3) {
         addGoals(finalTot3Plus, goals);
-        addGoals(mixedBigger(hsH, hcH, asH, acH) ? finalMix : finalNoMix, goals);
+        addGoals(overTarget ? finalMix : finalNoMix, goals);
       }
       if (finalTotal === 3) addGoals(finalTot3, goals);
       if (finalTotal >= 4) addGoals(finalTot4Plus, goals);
@@ -859,7 +850,7 @@ export async function trackMessages(
     out.push(tierLine('Final total 3+', finalTot3Plus));
     out.push(tierLine('Final total = 3', finalTot3));
     out.push(tierLine('Final total 4+', finalTot4Plus));
-    out.push(tierLine('Final total 3+ with 🎯', finalMix));
+    out.push(tierLine('Final total 3+ with 🎯 (n check)', finalMix));
     out.push(tierLine('Final total 3+ without 🎯', finalNoMix));
     out.push('');
     out.push('f BANDS (f = Score 2 x total scored)');
@@ -896,12 +887,12 @@ export async function trackMessages(
     out.push('Symbols outside RX: the same rules on every side (2 sides per match). All sides = every side with the symbol. Outside RX 2+ = only the sides with the symbol that are not RX 2+ sides. ❤️ uses the side rx whatever its value. ✅ is one number for the match: the side with the bigger main point is counted. Compare each line with the baseline above.');
     out.push('Rate study: tH = 27/40 x 1/hc + 9/40 x 1/as + 3/40 x hs + 1/40 x ac. tA = 27/40 x 1/ac + 9/40 x 1/hs + 3/40 x as + 1/40 x hc. Rate = the bigger of tH and tA divided by the smaller. The predicted side is the side with the bigger t. Every match is counted except matches with a zero average. Rate 2+ is a part of Rate 1.6+. Predicted side won = that team scored more (a draw counts as not winning). Rate 1.6+ by symbol = the predicted side of each Rate 1.6+ match, with and without each symbol.');
     out.push('🎯 on the Rate list = x/y shot ' + SHOT_CUT + '+: home a = (hs x 1/hc x ac x 1/as)^(1/4) and x = a/(1+a) x 100; away b = (as x 1/ac x hc x 1/hs)^(1/4) and y = b/(1+b) x 100. b = 1/a, so x + y = 100 and only one side can reach a cut above 50. The 🎯 goes on the Rate 1.6+ supported side only when its own value reaches the cut. The x/y shot block tracks the side at each cut (55, 57, 60, 65) on every match: "the Rate 1.6+ side" = that side is also the Rate 1.6+ predicted side. A formula that divides by 0 (hc, as, ac or hs equal 0) gives no shot.');
-    out.push('Double chance = the Rate 1.6+ supported side wins OR the match is a draw (home side: 1X, away side: X2). Compare it with the "Predicted side won" lines above and with the baseline (the share of sides that do not lose, any side). Rate 2+ is a part of Rate 1.6+; 🎯 here is the Rate list 🎯 (x/y shot ' + SHOT_CUT + '+).');
+    out.push('Double chance = the Rate 1.6+ supported side wins OR the match is a draw (home side: 1X, away side: X2). Compare it with the "Predicted side won" lines above and with the baseline (the share of sides that do not lose, any side). Rate 2+ is a part of Rate 1.6+; 🎯 in the double chance lines is the Rate list 🎯 (x/y shot ' + SHOT_CUT + '+).');
     out.push('N check: n = (hs x hc x as x ac)^(1/4), the fourth root of the four averages multiplied. It looks at the OVER 2 list by its Final total (predicted home + away, not the real goals): Final total exactly 3 with n above 1.5 against n of 1.5 or less, hit = Over 1.5 (2+ goals); Final total 4 or more with n above 2 against n of 2 or less, hit = Over 2.5 (3+ goals). n of exactly 1.5 or 2 falls in the "or less" group. Compare the two lines of each pair, and with the Over 1.5 and Over 2.5 baselines above.');
+    out.push('🎯 on the Over 2 list = the n check qualifies: Final total 3 with n above 1.5, or Final total 4 or more with n above 2 (n is shown in brackets next to each match in the ranking). "Final total 3+ with 🎯 / without 🎯" splits the OVER 2 list by it (Over 3.5 and Over 2.5 percentages). It is a different 🎯 from the Rate list one.');
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Neo Home = 1/4 x bigger + 3/4 x smaller of (hs, ac). Neo Away = the same with (as, hc). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Compare with the baseline line for a team scoring 2+.');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
     out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5. Final home:away = each side ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) rounded to the nearest whole number (0.5 goes up); Final total = home + away. The Final total groups overlap (3+ holds 3 and 4+).');
-    out.push('🎯 (OVER 2 list) = compare hs with ac and as with hc and look at which is bigger in each pair. 🎯 when the two bigger values are from different sides (one scored, one conceded). No 🎯 when both bigger values are scored or both are conceded, or when a pair is exactly equal. Final total 3+ with / without 🎯 splits the OVER 2 list.');
     out.push('f 4+ by P tier: the tiers from P 80+ upwards overlap (a match with P 90+ is also in P 85+, 83+ and 80+). P below 80 is the rest of f 4+. P 75+ holds P 80+.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals. The C groups can overlap each other and the f bands. A group under about 60 matches can swing by about 12 points, so do not chase small gaps.');
     out.push('Averages of matches that already finished. No accuracy is promised.');

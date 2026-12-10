@@ -60,13 +60,12 @@
 //   (0.5 up). Away: the same with (as,hc). If max is 0 the side is 0. Exact integer maths.
 // OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), ranked by
 //   P, highest first (a match with no P goes last). Each entry is the match with its home:away next
-//   to it, then the date or league line underneath.
-//   🎯 on a match of this list (mixedBigger): home pair = hs against ac, away pair = as against hc.
-//   Look at which is bigger in each pair. 🎯 when the two bigger values are NOT from the same side:
-//   one is a scored average and the other is a conceded average. No 🎯 when both bigger values are
-//   scored (hs > ac and as > hc) or both are conceded (ac > hs and hc > as). A pair that is exactly
-//   equal has no bigger value, so the match gets no 🎯. Exact integer maths.
-// VX (tracking only, not shown in the ranking yet): n = (hs*hc*as*ac)^(1/4), vx = n / (1 + n) * 100.
+//   to it, then 🎯 when the n check qualifies, then n in brackets (3 decimals, shown on every match of
+//   the list), then the date or league line underneath.
+//   n = (hs*hc*as*ac)^(1/4) (the fourth root of the four averages multiplied).
+//   🎯 when the Final total (home + away) is exactly 3 and n > 1.5, or when the Final total is above 3
+//   (4 or more) and n > 2. Exact integer maths on n^4 = the product of the four averages:
+//   n > 1.5 <=> product > 81/16, n > 2 <=> product > 16 (nAbove15, nAbove2).
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -78,7 +77,7 @@
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, mixedBigger and shotAtLeast.
+// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15 and nAbove2.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -182,18 +181,16 @@ export function shotAtLeast(
   return { home, away };
 }
 
-// 🎯 test for a match of the OVER 2 list, exact integer maths, averages in hundredths.
-//   Home pair: hs (scored) against ac (conceded by the opponent). The bigger one is a scored value
-//   when hs > ac, a conceded value when ac > hs.
-//   Away pair: as (scored) against hc (conceded by the opponent). The bigger one is a scored value
-//   when as > hc, a conceded value when hc > as.
-//   🎯 when the two bigger values are not from the same side (one scored, one conceded).
-//   If either pair is exactly equal there is no bigger value, so no 🎯.
-export function mixedBigger(hsH: number, hcH: number, asH: number, acH: number): boolean {
-  if (hsH === acH || asH === hcH) return false;
-  const homeScoredBigger = hsH > acH;
-  const awayScoredBigger = asH > hcH;
-  return homeScoredBigger !== awayScoredBigger;
+// N CHECK (the 🎯 of the OVER 2 list). n = (hs*hc*as*ac)^(1/4), so n^4 = hs*hc*as*ac. With the averages
+// in hundredths the product of the four hundredths values is n^4 x 100,000,000 (1e8). Exact integer tests:
+//   n > 1.5  <=>  n^4 > 81/16   <=>  product * 16 > 81 x 1e8 = 8,100,000,000
+//   n > 2    <=>  n^4 > 16      <=>  product > 16 x 1e8 = 1,600,000,000
+// A zero average makes the product 0, so n = 0: not above either cut.
+export function nAbove15(hsH: number, hcH: number, asH: number, acH: number): boolean {
+  return hsH * hcH * asH * acH * 16 > 8100000000;
+}
+export function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boolean {
+  return hsH * hcH * asH * acH > 1600000000;
 }
 
 // GG + OVER 2.5 test on the Neo parts, exact integer maths, averages in hundredths.
@@ -437,7 +434,8 @@ type OverItem = {
   p: number | null; // P from f and NeoSum (null = not usable)
   fh: number; // Final home (whole number)
   fa: number; // Final away (whole number)
-  mix: boolean; // 🎯: the two bigger values (hs vs ac, as vs hc) are not from the same side
+  target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
+  nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -448,6 +446,20 @@ function round2(n: number): number {
 
 function hundredths(n: number): number {
   return Math.round(round2(n) * 100);
+}
+
+// n = (hs*hc*as*ac)^(1/4), as a decimal number for display (the 🎯 test itself is exact, see nAbove15).
+function nOf(hs: number, hc: number, as: number, ac: number): number {
+  const prod = hs * hc * as * ac;
+  return prod > 0 ? Math.pow(prod, 0.25) : 0;
+}
+
+// The 🎯 of the OVER 2 list: Final total exactly 3 and n > 1.5, or Final total above 3 (4 or more)
+// and n > 2. total = Final home + Final away. Averages in hundredths.
+function overTarget(total: number, hsH: number, hcH: number, asH: number, acH: number): boolean {
+  if (total === 3) return nAbove15(hsH, hcH, asH, acH);
+  if (total >= 4) return nAbove2(hsH, hcH, asH, acH);
+  return false;
 }
 
 // Exact test of |Home point - Away point| <= 0.2, with the four averages in hundredths.
@@ -674,8 +686,8 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   highest first. Each entry is the match with its P (1 decimal), then the date or league.
 //   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
 //   highest first (a match with no P goes last). Each entry is the match with its home:away next to
-//   it, then 🎯 when the two bigger values (hs vs ac, as vs hc) are not from the same side, then the
-//   date or league.
+//   it, then 🎯 when the n check qualifies (Final total 3 with n > 1.5, or Final total above 3 with
+//   n > 2), then n in brackets (3 decimals, on every match of the list), then the date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -711,8 +723,8 @@ function overMessages(title: string, items: OverItem[]): string[] {
           header2,
           f3.map(
             (m, i) =>
-              i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.mix ? ' 🎯' : '') +
-              (m.extra ? '\n' + m.extra : '')
+              i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
+              ' (' + m.nValue.toFixed(3) + ')' + (m.extra ? '\n' + m.extra : '')
           ),
           ''
         );
@@ -883,6 +895,8 @@ export async function rankCompetition(
         teamOvers.push({ team: r.away_name, neo: neo.away / 400, line: 'Away at ' + r.home_name, extra: when, order: i * 2 + 1 });
       }
       const fH = fHundredths(hs, hc, as, ac);
+      const finalHome = finalSide(hsH, acH);
+      const finalAway = finalSide(asH, hcH);
       overs.push({
         name: r.home_name + ' - ' + r.away_name,
         tHundredths: hsH + asH,
@@ -893,9 +907,10 @@ export async function rankCompetition(
         score2: overScore2(hs, hc, as, ac),
         fH,
         p: pValue(fH / 100, newScore(hs, hc, as, ac)),
-        fh: finalSide(hsH, acH),
-        fa: finalSide(asH, hcH),
-        mix: mixedBigger(hsH, hcH, asH, acH),
+        fh: finalHome,
+        fa: finalAway,
+        target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
+        nValue: nOf(hs, hc, as, ac),
         extra: when,
         order: i,
       });
@@ -1036,6 +1051,8 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       }
     }
     const fH = fHundredths(hs, hc, as, ac);
+    const finalHome = finalSide(hsH, acH);
+    const finalAway = finalSide(asH, hcH);
     overs.push({
       name: r.name,
       tHundredths: hsH + asH,
@@ -1046,9 +1063,10 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       score2: overScore2(hs, hc, as, ac),
       fH,
       p: pValue(fH / 100, newScore(hs, hc, as, ac)),
-      fh: finalSide(hsH, acH),
-      fa: finalSide(asH, hcH),
-      mix: mixedBigger(hsH, hcH, asH, acH),
+      fh: finalHome,
+      fa: finalAway,
+      target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
+      nValue: nOf(hs, hc, as, ac),
       extra: league,
       order: i,
     });
