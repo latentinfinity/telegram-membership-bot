@@ -61,11 +61,15 @@
 // OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), ranked by
 //   P, highest first (a match with no P goes last). Each entry is the match with its home:away next
 //   to it, then 🎯 when the n check qualifies, then n in brackets (3 decimals, shown on every match of
-//   the list), then the date or league line underneath.
+//   the list), then (B, tsquare) when the match's tsquare is 2.9 or more (2.9 included), then the date
+//   or league line underneath.
 //   n = (hs*hc*as*ac)^(1/4) (the fourth root of the four averages multiplied).
 //   🎯 when the Final total (home + away) is exactly 3 and n > 1.5, or when the Final total is above 3
 //   (4 or more) and n > 2. Exact integer maths on n^4 = the product of the four averages:
 //   n > 1.5 <=> product > 81/16, n > 2 <=> product > 16 (nAbove15, nAbove2).
+//   B + tsquare: tsquare = min(hs,ac) * min(as,hc) (same as sqrt(Home*Away) with a = min(hs,ac)/max(hs,ac),
+//   b = min(as,hc)/max(as,hc), Home = hs*ac*a, Away = as*hc*b). Exact in 1/10000 (tsquare10000);
+//   2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals, e.g. (B, 2.95).
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -77,13 +81,18 @@
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15 and nAbove2.
+// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2
+// and tsquare10000.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
 
 // The cut for the 🎯 of the RATE 1.6+ list: x (home) or y (away) of 57 or more.
 const SHOT_CUT = 57;
+
+// The cut for the (B, tsquare) tag of the OVER 2 list: tsquare of 2.9 or more (2.9 included),
+// in 1/10000 (2.9 = 29000).
+const TSQUARE_B_CUT = 29000;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -134,7 +143,7 @@ export function newScore(hs: number, hc: number, as: number, ac: number): number
   return parts.home + parts.away;
 }
 
-// The two Neo parts as exact integers in 1/400, with the averages in hundredths.
+// The two parts of Neo as exact integers in 1/400, with the averages in hundredths.
 //   Neo Home (in 1/400) = max(hsH,acH) + 3*min(hsH,acH); Neo Away = max(asH,hcH) + 3*min(asH,hcH).
 //   So 1.7 = 680, 2 = 800, 3.5 = 1400, 4.5 = 1800 (NeoSum = home + away).
 export function neoParts400(hsH: number, hcH: number, asH: number, acH: number): { home: number; away: number } {
@@ -191,6 +200,16 @@ export function nAbove15(hsH: number, hcH: number, asH: number, acH: number): bo
 }
 export function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boolean {
   return hsH * hcH * asH * acH > 1600000000;
+}
+
+// TSQUARE, exact, in 1/10000 (1.00 = 10000). Averages in hundredths.
+//   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc)
+//   Home = hs*ac*a = min(hs,ac)^2, Away = as*hc*b = min(as,hc)^2
+//   tsquare = (Home*Away)^(1/2) = min(hs,ac) * min(as,hc)
+// With hundredths the product is in 1/10000. A zero average gives 0 (Home or Away is 0).
+// (Used by the (B, tsquare) tag of the OVER 2 list, and the same rule as lib/fd/track.ts.)
+export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number): number {
+  return Math.min(hsH, acH) * Math.min(asH, hcH);
 }
 
 // GG + OVER 2.5 test on the Neo parts, exact integer maths, averages in hundredths.
@@ -436,6 +455,7 @@ type OverItem = {
   fa: number; // Final away (whole number)
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
+  tsH2: number; // tsquare in 1/10000 (exact), the (B, tsquare) tag of the OVER 2 list when 2.9 or more
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -687,7 +707,8 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
 //   highest first (a match with no P goes last). Each entry is the match with its home:away next to
 //   it, then 🎯 when the n check qualifies (Final total 3 with n > 1.5, or Final total above 3 with
-//   n > 2), then n in brackets (3 decimals, on every match of the list), then the date or league.
+//   n > 2), then n in brackets (3 decimals, on every match of the list), then (B, tsquare) when the
+//   match's tsquare is 2.9 or more (2.9 included, tsquare with 2 decimals), then the date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -724,7 +745,9 @@ function overMessages(title: string, items: OverItem[]): string[] {
           f3.map(
             (m, i) =>
               i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
-              ' (' + m.nValue.toFixed(3) + ')' + (m.extra ? '\n' + m.extra : '')
+              ' (' + m.nValue.toFixed(3) + ')' +
+              (m.tsH2 >= TSQUARE_B_CUT ? ' (B, ' + (m.tsH2 / 10000).toFixed(2) + ')' : '') +
+              (m.extra ? '\n' + m.extra : '')
           ),
           ''
         );
@@ -911,6 +934,7 @@ export async function rankCompetition(
         fa: finalAway,
         target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
         nValue: nOf(hs, hc, as, ac),
+        tsH2: tsquare10000(hsH, hcH, asH, acH),
         extra: when,
         order: i,
       });
@@ -1067,6 +1091,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       fa: finalAway,
       target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
       nValue: nOf(hs, hc, as, ac),
+      tsH2: tsquare10000(hsH, hcH, asH, acH),
       extra: league,
       order: i,
     });
