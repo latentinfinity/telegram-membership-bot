@@ -4,8 +4,9 @@
 //   four averages and the real score), so the 30-day cleanup never loses them.
 //   OUTPUT SIZE: Telegram refuses a message over 4096 characters, so the tracking text is split
 //   into several messages (splitForTelegram), cut only at blank lines, each under 3500 characters.
-//   BASELINE: every tracked match: home win, draw, away win, GG, Over 1.5, Over 2.5, Over 3.5 and
-//   the share of sides that scored 2+ goals. Every other group is judged against these.
+//   BASELINE: every tracked match: home win, draw, away win, GG, Over 1.5, Over 2.5, Over 3.5,
+//   the average total goals and the share of sides that scored 2+ goals. Every other group is
+//   judged against these.
 //   WIN: a side wins when its team scored more (a draw is not a win).
 //   RX 2+ sides (the basketball ranking list, kept here as the reference) with the symbols:
 //     ✅ D2 >= 3, ⭐ the side's X:Y number is bigger than its opponent's,
@@ -32,6 +33,11 @@
 //   TEAM OVER 1.5: every side whose own Neo is 2 or more: scored 2+ goals / won the match.
 //   C: C > 60 and f 3+ -> Over 2.5. C >= 65 and f 4+ -> Over 3.5.
 //   FINAL t: t from 3 to 3.5 (both included) -> Over 2.5. t above 3.5 -> Over 3.5.
+//   TSQUARE (independent study, every match): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
+//   Home = hs*ac*a, Away = as*hc*b, tsquare = (Home*Away)^(1/2). Since hs*ac*a = min(hs,ac)^2 and
+//   as*hc*b = min(as,hc)^2, tsquare = min(hs,ac) * min(as,hc): computed exactly in 1/10000
+//   (tsquare10000). Idea: a higher tsquare should mean more real total goals. Tracked by fixed bands,
+//   cumulative cuts, four equal-size groups and the correlation with the real total goals.
 //   FINAL home:away: each side rounded to a whole number (finalSide from ranking.ts).
 //   Final total (home + away) of 3 or more (the ranking's OVER 2 list), exactly 3, and 4 or more:
 //   Over 2.5 and Over 3.5.
@@ -67,6 +73,21 @@ const COLS = 'fd_match_id, comp_code, hs, hc, asc_, ac, real_home, real_away';
 const TG_LIMIT = 3500; // Telegram refuses messages over 4096 characters
 const SHOT_CUT = 57; // the cut of the 🎯 on the RATE 1.6+ list
 const SHOT_TIERS = [55, 57, 60, 65]; // the cuts of the independent x/y shot study
+
+// TSQUARE bands, in 1/10000 (1.00 = 10000). lo is included, hi is not included.
+const TS_BANDS = [
+  { label: 'below 0.50', lo: 0, hi: 5000 },
+  { label: '0.50 to below 0.75', lo: 5000, hi: 7500 },
+  { label: '0.75 to below 1.00', lo: 7500, hi: 10000 },
+  { label: '1.00 to below 1.25', lo: 10000, hi: 12500 },
+  { label: '1.25 to below 1.50', lo: 12500, hi: 15000 },
+  { label: '1.50 to below 2.00', lo: 15000, hi: 20000 },
+  { label: '2.00 or more', lo: 20000, hi: Infinity },
+];
+// TSQUARE cumulative cuts, in 1/10000. Each cut includes its own number (and overlaps the next cut).
+const TS_CUTS = [7500, 10000, 12500, 15000, 20000];
+const TS_GROUPS = 4; // equal-size groups of the tsquare study
+const TS_MIN_FOR_GROUPS = 8; // fewer matches than this: no equal-size groups
 
 // Splits the tracking text into messages under the limit, cutting only at blank lines.
 function splitForTelegram(text: string): string[] {
@@ -135,6 +156,15 @@ function cProduct700(hsH: number, hcH: number, asH: number, acH: number): number
   const aH7 = 6 * Math.min(acH, hcH) + Math.max(acH, hcH);
   const bH7 = 6 * Math.min(asH, hsH) + Math.max(asH, hsH);
   return aH7 * bH7;
+}
+
+// TSQUARE, exact, in 1/10000 (1.00 = 10000). Averages in hundredths.
+//   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc)
+//   Home = hs*ac*a = min(hs,ac)^2, Away = as*hc*b = min(as,hc)^2
+//   tsquare = (Home*Away)^(1/2) = min(hs,ac) * min(as,hc)
+// With hundredths the product is in 1/10000. A zero average gives 0 (Home or Away is 0).
+function tsquare10000(hsH: number, hcH: number, asH: number, acH: number): number {
+  return Math.min(hsH, acH) * Math.min(asH, hcH);
 }
 
 // ✅ test (same rule as the ranking list), exact integer maths, averages in hundredths.
@@ -348,6 +378,52 @@ function addGoals(b: FBand, goals: number) {
   if (goals >= 4) b.o35++;
 }
 
+// Goal band with the total goals too (the tsquare study): matches, sum of goals, Over 1.5, 2.5, 3.5.
+type GoalBand = { n: number; goals: number; o15: number; o25: number; o35: number };
+const newGoalBand = (): GoalBand => ({ n: 0, goals: 0, o15: 0, o25: 0, o35: 0 });
+function addGoalBand(b: GoalBand, goals: number) {
+  b.n++;
+  b.goals += goals;
+  if (goals >= 2) b.o15++;
+  if (goals >= 3) b.o25++;
+  if (goals >= 4) b.o35++;
+}
+function goalBandLine(label: string, b: GoalBand): string {
+  return (
+    label + ': ' + b.n + ' matches | avg goals ' + (b.n > 0 ? (b.goals / b.n).toFixed(2) : '-') +
+    ' | Over 1.5 ' + fpct(b.o15, b.n) +
+    ' | Over 2.5 ' + fpct(b.o25, b.n) +
+    ' | Over 3.5 ' + fpct(b.o35, b.n)
+  );
+}
+// Pearson correlation between two lists of numbers. null when it cannot be computed.
+function pearson(xs: number[], ys: number[]): number | null {
+  const n = xs.length;
+  if (n < 3 || ys.length !== n) return null;
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < n; i++) {
+    sx += xs[i];
+    sy += ys[i];
+  }
+  const mx = sx / n;
+  const my = sy / n;
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    sxy += dx * dy;
+    sxx += dx * dx;
+    syy += dy * dy;
+  }
+  const den = Math.sqrt(sxx * syy);
+  if (!(den > 0)) return null;
+  const r = sxy / den;
+  return isFinite(r) ? r : null;
+}
+
 // Win counter. Used for the RX symbol, Team Over 1.5, C, Final t, double chance, n check and OVER P counters.
 type WinCount = { n: number; won: number };
 const newWin = (): WinCount => ({ n: 0, won: 0 });
@@ -467,6 +543,10 @@ export async function trackMessages(
     const c65f4Over35 = newWin(); // C >= 65 and f 4+ -> Over 3.5 (4+ goals)
     const finalT3Over25 = newWin(); // Final t from 3 to 3.5 (both included) -> Over 2.5 (3+ goals)
     const finalT35Over35 = newWin(); // Final t above 3.5 -> Over 3.5 (4+ goals)
+    const tsBands = TS_BANDS.map(() => newGoalBand()); // tsquare fixed bands (no overlap)
+    const tsCuts = TS_CUTS.map(() => newGoalBand()); // tsquare cumulative cuts (overlap)
+    const tsList: { ts: number; goals: number }[] = []; // every match: tsquare (1/10000) and real total goals
+    let totalGoalsAll = 0; // sum of the real total goals of every tracked match
     const finalTot3Plus = newBand(); // Final total (home + away) 3 or more (the OVER 2 list)
     const finalTot3 = newBand(); // Final total exactly 3
     const finalTot4Plus = newBand(); // Final total 4 or more
@@ -521,6 +601,7 @@ export async function trackMessages(
       if (goals >= 4) over35Count++;
       if (rh >= 2) sides2Plus++;
       if (ra >= 2) sides2Plus++;
+      totalGoalsAll += goals;
 
       addTo(winAcc, hp, homeWon);
       addTo(winAcc, ap, awayWon);
@@ -632,6 +713,18 @@ export async function trackMessages(
       if (finalT > 1050) {
         addWin(finalT35Over35, goals >= 4);
       }
+
+      // TSQUARE (independent, every match): tsquare = min(hs,ac) x min(as,hc), exact in 1/10000.
+      // Counted in the fixed bands (no overlap), in the cumulative cuts (overlap, cut included),
+      // and kept in a list for the equal-size groups and the correlation with the real total goals.
+      const tsH2 = tsquare10000(hsH, hcH, asH, acH);
+      tsList.push({ ts: tsH2, goals });
+      TS_BANDS.forEach((bd, k) => {
+        if (tsH2 >= bd.lo && tsH2 < bd.hi) addGoalBand(tsBands[k], goals);
+      });
+      TS_CUTS.forEach((cut, k) => {
+        if (tsH2 >= cut) addGoalBand(tsCuts[k], goals);
+      });
 
       // FINAL home:away: each side rounded to a whole number. Total 3 or more (the OVER 2 list),
       // exactly 3, and 4 or more. The OVER 2 list is also split by its 🎯: Final total 3 with n > 1.5,
@@ -748,6 +841,24 @@ export async function trackMessages(
       };
     }
 
+    // TSQUARE: equal-size groups (sorted by tsquare, smallest first) and the correlation.
+    // Matches with the same tsquare can fall in two groups when the cut is in the middle of them.
+    const tsSorted = tsList.slice().sort((a, b) => a.ts - b.ts);
+    const tsGroups = Array.from({ length: TS_GROUPS }, () => ({ band: newGoalBand(), lo: -1, hi: -1 }));
+    if (tsSorted.length >= TS_MIN_FOR_GROUPS) {
+      tsSorted.forEach((m, i) => {
+        const g = tsGroups[Math.min(TS_GROUPS - 1, Math.floor((i * TS_GROUPS) / tsSorted.length))];
+        if (g.lo < 0) g.lo = m.ts;
+        g.hi = m.ts;
+        addGoalBand(g.band, m.goals);
+      });
+    }
+    const tsCorr = pearson(
+      tsList.map((m) => m.ts / 10000),
+      tsList.map((m) => m.goals)
+    );
+    const tsFmt = (h2: number) => (h2 / 10000).toFixed(2);
+
     const out: string[] = [];
     out.push('TRACKING - ' + name);
     out.push('Matches tracked: ' + matches + (matches < SMALL_SAMPLE ? '  (small sample, under ' + SMALL_SAMPLE + ': averages can jump)' : ''));
@@ -760,6 +871,7 @@ export async function trackMessages(
     out.push('Over 1.5 (2+ goals): ' + fpct(over15Count, matches));
     out.push('Over 2.5 (3+ goals): ' + fpct(overCount, matches));
     out.push('Over 3.5 (4+ goals): ' + fpct(over35Count, matches));
+    out.push('Average total goals per match: ' + (totalGoalsAll / matches).toFixed(2));
     out.push('A team scored 2+ goals (any side): ' + fpct(sides2Plus, matches * 2));
     out.push('');
     out.push('WIN (a side wins when its team scored more)');
@@ -846,6 +958,27 @@ export async function trackMessages(
     out.push('t above 3.5: ' + finalT35Over35.n + ' matches');
     out.push('  Over 3.5: ' + fpct(finalT35Over35.won, finalT35Over35.n));
     out.push('');
+    out.push('TSQUARE BY BAND (tsquare = min(hs,ac) x min(as,hc); every match; does a higher tsquare give more goals?)');
+    out.push('Baseline: avg goals ' + (totalGoalsAll / matches).toFixed(2) + ' | Over 1.5 ' + fpct(over15Count, matches) + ' | Over 2.5 ' + fpct(overCount, matches) + ' | Over 3.5 ' + fpct(over35Count, matches));
+    TS_BANDS.forEach((bd, k) => {
+      out.push(goalBandLine('tsquare ' + bd.label, tsBands[k]));
+    });
+    out.push('');
+    out.push('TSQUARE CUTS (tsquare at or above the cut; each cut includes its own number)');
+    TS_CUTS.forEach((cut, k) => {
+      out.push(goalBandLine('tsquare ' + tsFmt(cut) + '+', tsCuts[k]));
+    });
+    out.push('');
+    out.push('TSQUARE IN ' + TS_GROUPS + ' EQUAL GROUPS (matches sorted by tsquare, the same number of matches in each group)');
+    if (tsSorted.length >= TS_MIN_FOR_GROUPS) {
+      tsGroups.forEach((g, i) => {
+        out.push(goalBandLine('Group ' + (i + 1) + ' of ' + TS_GROUPS + ' (tsquare ' + tsFmt(g.lo) + ' to ' + tsFmt(g.hi) + ')', g.band));
+      });
+    } else {
+      out.push('Not enough matches yet (under ' + TS_MIN_FOR_GROUPS + ').');
+    }
+    out.push('Correlation, tsquare and real total goals: ' + (tsCorr !== null ? tsCorr.toFixed(3) : '-') + '   (n ' + tsList.length + ')');
+    out.push('');
     out.push('FINAL home:away (each side rounded to a whole number; the ranking OVER 2 list)');
     out.push(tierLine('Final total 3+', finalTot3Plus));
     out.push(tierLine('Final total = 3', finalTot3));
@@ -893,6 +1026,7 @@ export async function trackMessages(
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Neo Home = 1/4 x bigger + 3/4 x smaller of (hs, ac). Neo Away = the same with (as, hc). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Compare with the baseline line for a team scoring 2+.');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
     out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5. Final home:away = each side ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) rounded to the nearest whole number (0.5 goes up); Final total = home + away. The Final total groups overlap (3+ holds 3 and 4+).');
+    out.push('TSQUARE: a = smaller / bigger of (hs, ac), b = smaller / bigger of (as, hc). Home = hs x ac x a, Away = as x hc x b, tsquare = square root of (Home x Away). This is the same as the smaller of (hs, ac) x the smaller of (as, hc). By band = fixed ranges that do not overlap (the lower number is included, the upper number is not). Cuts = tsquare at or above the number (the groups overlap). Equal groups = all matches sorted by tsquare and split into ' + TS_GROUPS + ' parts with the same number of matches. Avg goals = real home + away goals divided by the matches. Correlation goes from -1 to 1: 0 = no link, above 0 = a higher tsquare goes with more goals. If tsquare carries signal, avg goals and the Over percentages should rise from the first band / group to the last, and stay above the baseline line.');
     out.push('f 4+ by P tier: the tiers from P 80+ upwards overlap (a match with P 90+ is also in P 85+, 83+ and 80+). P below 80 is the rest of f 4+. P 75+ holds P 80+.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals. The C groups can overlap each other and the f bands. A group under about 60 matches can swing by about 12 points, so do not chase small gaps.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
