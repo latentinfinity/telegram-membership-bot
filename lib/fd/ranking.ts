@@ -61,15 +61,17 @@
 // OVER 2 (football only, list 2): matches with Final home + away of 3 or more (3 included), ranked by
 //   P, highest first (a match with no P goes last). Each entry is the match with its home:away next
 //   to it, then 🎯 when the n check qualifies, then n in brackets (3 decimals, shown on every match of
-//   the list), then (B, tsquare) when the match's tsquare is 2.9 or more (2.9 included), then the date
-//   or league line underneath.
+//   the list), then a tsquare tag when the match's tsquare is 2.5 or more: (B, tsquare) when tsquare
+//   is 2.9 or more (2.9 included), (C, tsquare) when tsquare is from 2.5 (included) up to below 2.9.
+//   Then the date or league line underneath.
 //   n = (hs*hc*as*ac)^(1/4) (the fourth root of the four averages multiplied).
 //   🎯 when the Final total (home + away) is exactly 3 and n > 1.5, or when the Final total is above 3
 //   (4 or more) and n > 2. Exact integer maths on n^4 = the product of the four averages:
 //   n > 1.5 <=> product > 81/16, n > 2 <=> product > 16 (nAbove15, nAbove2).
-//   B + tsquare: tsquare = min(hs,ac) * min(as,hc) (same as sqrt(Home*Away) with a = min(hs,ac)/max(hs,ac),
+//   B / C + tsquare: tsquare = min(hs,ac) * min(as,hc) (same as sqrt(Home*Away) with a = min(hs,ac)/max(hs,ac),
 //   b = min(as,hc)/max(as,hc), Home = hs*ac*a, Away = as*hc*b). Exact in 1/10000 (tsquare10000);
-//   2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals, e.g. (B, 2.95).
+//   2.5 = 25000 (TSQUARE_C_CUT), 2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals,
+//   e.g. (C, 2.64) or (B, 3.10).
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -90,9 +92,10 @@ const LIMIT = 3500;
 // The cut for the 🎯 of the RATE 1.6+ list: x (home) or y (away) of 57 or more.
 const SHOT_CUT = 57;
 
-// The cut for the (B, tsquare) tag of the OVER 2 list: tsquare of 2.9 or more (2.9 included),
-// in 1/10000 (2.9 = 29000).
+// The cuts for the tsquare tag of the OVER 2 list, in 1/10000 (1.00 = 10000):
+//   tsquare 2.9 or more (2.9 included) = (B, tsquare); from 2.5 (included) up to below 2.9 = (C, tsquare).
 const TSQUARE_B_CUT = 29000;
+const TSQUARE_C_CUT = 25000;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -207,7 +210,7 @@ export function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boo
 //   Home = hs*ac*a = min(hs,ac)^2, Away = as*hc*b = min(as,hc)^2
 //   tsquare = (Home*Away)^(1/2) = min(hs,ac) * min(as,hc)
 // With hundredths the product is in 1/10000. A zero average gives 0 (Home or Away is 0).
-// (Used by the (B, tsquare) tag of the OVER 2 list, and the same rule as lib/fd/track.ts.)
+// (Used by the (B, tsquare) and (C, tsquare) tags of the OVER 2 list, and the same rule as lib/fd/track.ts.)
 export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number): number {
   return Math.min(hsH, acH) * Math.min(asH, hcH);
 }
@@ -455,7 +458,7 @@ type OverItem = {
   fa: number; // Final away (whole number)
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
-  tsH2: number; // tsquare in 1/10000 (exact), the (B, tsquare) tag of the OVER 2 list when 2.9 or more
+  tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -480,6 +483,15 @@ function overTarget(total: number, hsH: number, hcH: number, asH: number, acH: n
   if (total === 3) return nAbove15(hsH, hcH, asH, acH);
   if (total >= 4) return nAbove2(hsH, hcH, asH, acH);
   return false;
+}
+
+// The tsquare tag of the OVER 2 list. tsH2 = tsquare in 1/10000 (exact).
+//   2.9 or more (2.9 included): " (B, 3.10)". From 2.5 (included) up to below 2.9: " (C, 2.64)".
+//   Below 2.5: nothing. The value is shown with 2 decimals.
+function tsquareTag(tsH2: number): string {
+  if (tsH2 >= TSQUARE_B_CUT) return ' (B, ' + (tsH2 / 10000).toFixed(2) + ')';
+  if (tsH2 >= TSQUARE_C_CUT) return ' (C, ' + (tsH2 / 10000).toFixed(2) + ')';
+  return '';
 }
 
 // Exact test of |Home point - Away point| <= 0.2, with the four averages in hundredths.
@@ -707,8 +719,9 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
 //   highest first (a match with no P goes last). Each entry is the match with its home:away next to
 //   it, then 🎯 when the n check qualifies (Final total 3 with n > 1.5, or Final total above 3 with
-//   n > 2), then n in brackets (3 decimals, on every match of the list), then (B, tsquare) when the
-//   match's tsquare is 2.9 or more (2.9 included, tsquare with 2 decimals), then the date or league.
+//   n > 2), then n in brackets (3 decimals, on every match of the list), then the tsquare tag when the
+//   match's tsquare is 2.5 or more: (B, tsquare) from 2.9 (included), (C, tsquare) from 2.5 (included)
+//   up to below 2.9 (tsquare with 2 decimals), then the date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -746,7 +759,7 @@ function overMessages(title: string, items: OverItem[]): string[] {
             (m, i) =>
               i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
               ' (' + m.nValue.toFixed(3) + ')' +
-              (m.tsH2 >= TSQUARE_B_CUT ? ' (B, ' + (m.tsH2 / 10000).toFixed(2) + ')' : '') +
+              tsquareTag(m.tsH2) +
               (m.extra ? '\n' + m.extra : '')
           ),
           ''
