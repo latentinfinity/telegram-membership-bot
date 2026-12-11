@@ -37,7 +37,9 @@
 //   Home = hs*ac*a, Away = as*hc*b, tsquare = (Home*Away)^(1/2). Since hs*ac*a = min(hs,ac)^2 and
 //   as*hc*b = min(as,hc)^2, tsquare = min(hs,ac) * min(as,hc): computed exactly in 1/10000
 //   (tsquare10000). Idea: a higher tsquare should mean more real total goals. Tracked by fixed bands,
-//   cumulative cuts, four equal-size groups and the correlation with the real total goals.
+//   cumulative cuts (0.75 up to 3.00), four equal-size groups and the correlation with the real total
+//   goals. TSQUARE WITH f AND P: tsquare 2.00+ (TS_COMBO_CUT) together with f 4+ and with P 80+: does
+//   tsquare add something on top of f and P, or does it only repeat them?
 //   FINAL home:away: each side rounded to a whole number (finalSide from ranking.ts).
 //   Final total (home + away) of 3 or more (the ranking's OVER 2 list), exactly 3, and 4 or more:
 //   Over 2.5 and Over 3.5.
@@ -85,7 +87,8 @@ const TS_BANDS = [
   { label: '2.00 or more', lo: 20000, hi: Infinity },
 ];
 // TSQUARE cumulative cuts, in 1/10000. Each cut includes its own number (and overlaps the next cut).
-const TS_CUTS = [7500, 10000, 12500, 15000, 20000];
+const TS_CUTS = [7500, 10000, 12500, 15000, 20000, 25000, 30000];
+const TS_COMBO_CUT = 20000; // the tsquare cut used together with f 4+ and with P 80+ (2.00, included)
 const TS_GROUPS = 4; // equal-size groups of the tsquare study
 const TS_MIN_FOR_GROUPS = 8; // fewer matches than this: no equal-size groups
 
@@ -388,6 +391,16 @@ function addGoalBand(b: GoalBand, goals: number) {
   if (goals >= 3) b.o25++;
   if (goals >= 4) b.o35++;
 }
+// Two goal bands put together (for example "with" + "without" = all).
+function mergeGoalBand(a: GoalBand, b: GoalBand): GoalBand {
+  return {
+    n: a.n + b.n,
+    goals: a.goals + b.goals,
+    o15: a.o15 + b.o15,
+    o25: a.o25 + b.o25,
+    o35: a.o35 + b.o35,
+  };
+}
 function goalBandLine(label: string, b: GoalBand): string {
   return (
     label + ': ' + b.n + ' matches | avg goals ' + (b.n > 0 ? (b.goals / b.n).toFixed(2) : '-') +
@@ -547,6 +560,12 @@ export async function trackMessages(
     const tsCuts = TS_CUTS.map(() => newGoalBand()); // tsquare cumulative cuts (overlap)
     const tsList: { ts: number; goals: number }[] = []; // every match: tsquare (1/10000) and real total goals
     let totalGoalsAll = 0; // sum of the real total goals of every tracked match
+    const tsF4Hi = newGoalBand(); // f 4+ and tsquare 2.00+
+    const tsF4Lo = newGoalBand(); // f 4+ and tsquare below 2.00
+    const tsHiF4No = newGoalBand(); // tsquare 2.00+ and f below 4
+    const tsP80Hi = newGoalBand(); // P 80+ and tsquare 2.00+
+    const tsP80Lo = newGoalBand(); // P 80+ and tsquare below 2.00
+    const tsHiP80No = newGoalBand(); // tsquare 2.00+ and P below 80
     const finalTot3Plus = newBand(); // Final total (home + away) 3 or more (the OVER 2 list)
     const finalTot3 = newBand(); // Final total exactly 3
     const finalTot4Plus = newBand(); // Final total 4 or more
@@ -717,6 +736,7 @@ export async function trackMessages(
       // TSQUARE (independent, every match): tsquare = min(hs,ac) x min(as,hc), exact in 1/10000.
       // Counted in the fixed bands (no overlap), in the cumulative cuts (overlap, cut included),
       // and kept in a list for the equal-size groups and the correlation with the real total goals.
+      // Also together with f 4+ (fH 400 or more): tsquare 2.00+ or below 2.00 (TS_COMBO_CUT).
       const tsH2 = tsquare10000(hsH, hcH, asH, acH);
       tsList.push({ ts: tsH2, goals });
       TS_BANDS.forEach((bd, k) => {
@@ -725,6 +745,12 @@ export async function trackMessages(
       TS_CUTS.forEach((cut, k) => {
         if (tsH2 >= cut) addGoalBand(tsCuts[k], goals);
       });
+      const tsHigh = tsH2 >= TS_COMBO_CUT;
+      if (fH >= 400) {
+        addGoalBand(tsHigh ? tsF4Hi : tsF4Lo, goals);
+      } else if (tsHigh) {
+        addGoalBand(tsHiF4No, goals);
+      }
 
       // FINAL home:away: each side rounded to a whole number. Total 3 or more (the OVER 2 list),
       // exactly 3, and 4 or more. The OVER 2 list is also split by its 🎯: Final total 3 with n > 1.5,
@@ -793,12 +819,16 @@ export async function trackMessages(
 
       // OVER P: A = f (2 decimals), B = NeoSum. P 75+ (the OVER list) and P 80+ -> Over 3.5 and Over 2.5.
       // f 4+ (fH 400 or more) by P tier: below 80, 80+, 83+, 85+, 90+.
+      // Also P 80+ together with tsquare 2.00+ (and tsquare 2.00+ with P below 80).
       const overP = pValue(fH / 100, newScore(hs, hc, as, ac));
       if (overP !== null) {
         if (overP >= 75) addGoals(p75, goals);
         if (overP >= 80) {
           addWin(pOver35, goals >= 4);
           addWin(p80Over25, goals >= 3);
+          addGoalBand(tsHigh ? tsP80Hi : tsP80Lo, goals);
+        } else if (tsHigh) {
+          addGoalBand(tsHiP80No, goals);
         }
         if (fH >= 400) {
           if (overP < 80) addGoals(tierBelow80, goals);
@@ -858,6 +888,7 @@ export async function trackMessages(
       tsList.map((m) => m.goals)
     );
     const tsFmt = (h2: number) => (h2 / 10000).toFixed(2);
+    const comboLabel = tsFmt(TS_COMBO_CUT);
 
     const out: string[] = [];
     out.push('TRACKING - ' + name);
@@ -979,6 +1010,17 @@ export async function trackMessages(
     }
     out.push('Correlation, tsquare and real total goals: ' + (tsCorr !== null ? tsCorr.toFixed(3) : '-') + '   (n ' + tsList.length + ')');
     out.push('');
+    out.push('TSQUARE WITH f AND P (tsquare ' + comboLabel + '+ together with f 4+ and with P 80+: does tsquare add something?)');
+    out.push('Baseline: avg goals ' + (totalGoalsAll / matches).toFixed(2) + ' | Over 1.5 ' + fpct(over15Count, matches) + ' | Over 2.5 ' + fpct(overCount, matches) + ' | Over 3.5 ' + fpct(over35Count, matches));
+    out.push(goalBandLine('f 4+ (all)', mergeGoalBand(tsF4Hi, tsF4Lo)));
+    out.push(goalBandLine('f 4+ and tsquare ' + comboLabel + '+', tsF4Hi));
+    out.push(goalBandLine('f 4+ and tsquare below ' + comboLabel, tsF4Lo));
+    out.push(goalBandLine('tsquare ' + comboLabel + '+ and f below 4', tsHiF4No));
+    out.push(goalBandLine('P 80+ (all)', mergeGoalBand(tsP80Hi, tsP80Lo)));
+    out.push(goalBandLine('P 80+ and tsquare ' + comboLabel + '+', tsP80Hi));
+    out.push(goalBandLine('P 80+ and tsquare below ' + comboLabel, tsP80Lo));
+    out.push(goalBandLine('tsquare ' + comboLabel + '+ and P below 80', tsHiP80No));
+    out.push('');
     out.push('FINAL home:away (each side rounded to a whole number; the ranking OVER 2 list)');
     out.push(tierLine('Final total 3+', finalTot3Plus));
     out.push(tierLine('Final total = 3', finalTot3));
@@ -1027,6 +1069,7 @@ export async function trackMessages(
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
     out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5. Final home:away = each side ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) rounded to the nearest whole number (0.5 goes up); Final total = home + away. The Final total groups overlap (3+ holds 3 and 4+).');
     out.push('TSQUARE: a = smaller / bigger of (hs, ac), b = smaller / bigger of (as, hc). Home = hs x ac x a, Away = as x hc x b, tsquare = square root of (Home x Away). This is the same as the smaller of (hs, ac) x the smaller of (as, hc). By band = fixed ranges that do not overlap (the lower number is included, the upper number is not). Cuts = tsquare at or above the number (the groups overlap). Equal groups = all matches sorted by tsquare and split into ' + TS_GROUPS + ' parts with the same number of matches. Avg goals = real home + away goals divided by the matches. Correlation goes from -1 to 1: 0 = no link, above 0 = a higher tsquare goes with more goals. If tsquare carries signal, avg goals and the Over percentages should rise from the first band / group to the last, and stay above the baseline line.');
+    out.push('TSQUARE with f and P: "f 4+ (all)" = f 4.00 or more, then split by tsquare ' + comboLabel + '+ (included) and below ' + comboLabel + '. "tsquare ' + comboLabel + '+ and f below 4" = high tsquare matches that are NOT in f 4+. Same for P 80+ (P 80 included). If "f 4+ and tsquare ' + comboLabel + '+" is clearly above "f 4+ and tsquare below ' + comboLabel + '", tsquare adds something on top of f. If "tsquare ' + comboLabel + '+ and f below 4" is still above the baseline, tsquare carries signal that f does not see. Same reading for P. The groups with f / P are small: do not chase gaps under about 10 points.');
     out.push('f 4+ by P tier: the tiers from P 80+ upwards overlap (a match with P 90+ is also in P 85+, 83+ and 80+). P below 80 is the rest of f 4+. P 75+ holds P 80+.');
     out.push('Over 1.5 = 2+ goals, Over 2.5 = 3+ goals, Over 3.5 = 4+ goals. The C groups can overlap each other and the f bands. A group under about 60 matches can swing by about 12 points, so do not chase small gaps.');
     out.push('Averages of matches that already finished. No accuracy is promised.');
