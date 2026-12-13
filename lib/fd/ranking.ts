@@ -1,6 +1,7 @@
 // lib/fd/ranking.ts  (REPLACES the earlier version) - Rankings. Read only. Private chat only.
 // WHAT THE RANKING SHOWS (football, in this order):
 //   1) RATE 1.6+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
+//   7) OVER 3
 //   The plain WIN list (every side by point) is gone.
 // Home point = ((hs / (1 + hc)) * ac) / (1 + as)
 // Away point = ((as / (1 + ac)) * hc) / (1 + hs)
@@ -72,6 +73,11 @@
 //   b = min(as,hc)/max(as,hc), Home = hs*ac*a, Away = as*hc*b). Exact in 1/10000 (tsquare10000);
 //   2.5 = 25000 (TSQUARE_C_CUT), 2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals,
 //   e.g. (C, 2.64) or (B, 3.10).
+// OVER 3 (football only, list 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
+//   X = ((hs + ac)/2) * a, Y = ((as + hc)/2) * b, R = X + Y. Only the matches with R of 3.4 or more
+//   (3.4 included) are shown, ranked by R, highest first. Each entry is the match with its R (3 decimals)
+//   in brackets, then the date or league line underneath. A side whose two averages are both 0 gives 0
+//   for its part (no division by 0). The cut is an exact integer test (rAtLeast), R_CUT = 340 (hundredths).
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -83,8 +89,8 @@
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2
-// and tsquare10000.
+// neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2,
+// tsquare10000, rValue and rAtLeast.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -96,6 +102,9 @@ const SHOT_CUT = 57;
 //   tsquare 2.9 or more (2.9 included) = (B, tsquare); from 2.5 (included) up to below 2.9 = (C, tsquare).
 const TSQUARE_B_CUT = 29000;
 const TSQUARE_C_CUT = 25000;
+
+// The cut of the OVER 3 list: R of 3.4 or more (3.4 included), in hundredths (3.4 = 340).
+const R_CUT = 340;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -213,6 +222,38 @@ export function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boo
 // (Used by the (B, tsquare) and (C, tsquare) tags of the OVER 2 list, and the same rule as lib/fd/track.ts.)
 export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number): number {
   return Math.min(hsH, acH) * Math.min(asH, hcH);
+}
+
+// R (the OVER 3 list), averages in hundredths.
+//   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc)
+//   X = ((hs + ac)/2) * a, Y = ((as + hc)/2) * b, R = X + Y
+// With M = max and m = min of a side's two averages in hundredths, that side's part in hundredths is
+//   (M + m) * m / (2 * M).  A side with M = 0 (both averages 0) gives 0.
+// rValue = R as a number (for display and ranking). rAtLeast = exact integer test R >= cutH / 100:
+//   n1/M1 + n2/M2 >= 2*cutH, n = (M + m) * m, cleared of the denominators (BigInt). The cut is included.
+export function rValue(hsH: number, hcH: number, asH: number, acH: number): number {
+  const M1 = Math.max(hsH, acH);
+  const m1 = Math.min(hsH, acH);
+  const M2 = Math.max(asH, hcH);
+  const m2 = Math.min(asH, hcH);
+  const x = M1 > 0 ? ((M1 + m1) * m1) / (2 * M1) : 0;
+  const y = M2 > 0 ? ((M2 + m2) * m2) / (2 * M2) : 0;
+  return (x + y) / 100;
+}
+export function rAtLeast(hsH: number, hcH: number, asH: number, acH: number, cutH: number): boolean {
+  const B = (n: number) => BigInt(n);
+  const M1 = B(Math.max(hsH, acH));
+  const m1 = B(Math.min(hsH, acH));
+  const M2 = B(Math.max(asH, hcH));
+  const m2 = B(Math.min(asH, hcH));
+  const zero = B(0);
+  const target = B(2) * B(cutH);
+  if (M1 === zero && M2 === zero) return zero >= B(cutH);
+  const n1 = (M1 + m1) * m1;
+  const n2 = (M2 + m2) * m2;
+  if (M1 === zero) return n2 >= target * M2;
+  if (M2 === zero) return n1 >= target * M1;
+  return n1 * M2 + n2 * M1 >= target * M1 * M2;
 }
 
 // GG + OVER 2.5 test on the Neo parts, exact integer maths, averages in hundredths.
@@ -459,6 +500,8 @@ type OverItem = {
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
   tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
+  r: number; // R = X + Y (the OVER 3 list), shown in brackets and used to rank
+  rOk: boolean; // R is 3.4 or more (exact integer test), the match is in the OVER 3 list
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -713,7 +756,7 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
   return pack(header, entries, footer);
 }
 
-// The football OVER section: two lists. Every entry keeps its date or league line underneath.
+// The football OVER section: three lists. Every entry keeps its date or league line underneath.
 //   List 1, OVER (P 75+): only the matches with P of 75 or more (75 included), ranked by P,
 //   highest first. Each entry is the match with its P (1 decimal), then the date or league.
 //   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
@@ -722,6 +765,8 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   n > 2), then n in brackets (3 decimals, on every match of the list), then the tsquare tag when the
 //   match's tsquare is 2.5 or more: (B, tsquare) from 2.9 (included), (C, tsquare) from 2.5 (included)
 //   up to below 2.9 (tsquare with 2 decimals), then the date or league.
+//   List 3, OVER 3: the matches with R of 3.4 or more (3.4 included), ranked by R, highest first.
+//   Each entry is the match with its R (3 decimals) in brackets, then the date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -765,7 +810,19 @@ function overMessages(title: string, items: OverItem[]): string[] {
           ''
         );
 
-  return list1.concat(list2);
+  // List 3: R of 3.4 or more (exact test), ranked by R, highest first.
+  const r34 = items.filter((m) => m.rOk).sort((a, b) => b.r - a.r || a.order - b.order);
+  const header3 = 'OVER 3 (R 3.4+) - ' + title + ' (' + r34.length + ')';
+  const list3 =
+    r34.length === 0
+      ? [header3 + '\nNone']
+      : pack(
+          header3,
+          r34.map((m, i) => i + 1 + ') ' + m.name + ' (' + m.r.toFixed(3) + ')' + (m.extra ? '\n' + m.extra : '')),
+          ''
+        );
+
+  return list1.concat(list2).concat(list3);
 }
 
 // The basketball OVER RANKING: one single list, highest Score first, then the h list.
@@ -948,6 +1005,8 @@ export async function rankCompetition(
         target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
         nValue: nOf(hs, hc, as, ac),
         tsH2: tsquare10000(hsH, hcH, asH, acH),
+        r: rValue(hsH, hcH, asH, acH),
+        rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
         extra: when,
         order: i,
       });
@@ -1105,6 +1164,8 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
       nValue: nOf(hs, hc, as, ac),
       tsH2: tsquare10000(hsH, hcH, asH, acH),
+      r: rValue(hsH, hcH, asH, acH),
+      rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
       extra: league,
       order: i,
     });
