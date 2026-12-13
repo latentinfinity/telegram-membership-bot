@@ -64,7 +64,7 @@
 //   to it, then 🎯 when the n check qualifies, then n in brackets (3 decimals, shown on every match of
 //   the list), then a tsquare tag when the match's tsquare is 2.5 or more: (B, tsquare) when tsquare
 //   is 2.9 or more (2.9 included), (C, tsquare) when tsquare is from 2.5 (included) up to below 2.9.
-//   Then the date or league line underneath.
+//   Then (Rec, c) when c is 0.8 or more (see REC below). Then the date or league line underneath.
 //   n = (hs*hc*as*ac)^(1/4) (the fourth root of the four averages multiplied).
 //   🎯 when the Final total (home + away) is exactly 3 and n > 1.5, or when the Final total is above 3
 //   (4 or more) and n > 2. Exact integer maths on n^4 = the product of the four averages:
@@ -76,8 +76,15 @@
 // OVER 3 (football only, list 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
 //   X = ((hs + ac)/2) * a, Y = ((as + hc)/2) * b, R = X + Y. Only the matches with R of 3.4 or more
 //   (3.4 included) are shown, ranked by R, highest first. Each entry is the match with its R (3 decimals)
-//   in brackets, then the date or league line underneath. A side whose two averages are both 0 gives 0
-//   for its part (no division by 0). The cut is an exact integer test (rAtLeast), R_CUT = 340 (hundredths).
+//   in brackets, then (Rec, c) when c is 0.8 or more, then the date or league line underneath. A side
+//   whose two averages are both 0 gives 0 for its part (no division by 0). The cut is an exact integer
+//   test (rAtLeast), R_CUT = 340 (hundredths).
+// REC (OVER 2 and OVER 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
+//   (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows (Rec, c) with c in 2 decimals.
+//   Exact integer test (recC): with the averages in hundredths, a = m1/M1 and b = m2/M2 (m = smaller,
+//   M = bigger of the side's two averages); compare m1*M2 with m2*M1 (same denominator), c = smaller/bigger
+//   of the two, c >= 0.8 <=> 5*smaller >= 4*bigger. No c (no tag) when a side has both averages 0 (a or b
+//   does not exist) or when a and b are both 0.
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -90,7 +97,7 @@
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
 // neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2,
-// tsquare10000, rValue and rAtLeast.
+// tsquare10000, rValue, rAtLeast and recC.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -254,6 +261,26 @@ export function rAtLeast(hsH: number, hcH: number, asH: number, acH: number, cut
   if (M1 === zero) return n2 >= target * M2;
   if (M2 === zero) return n1 >= target * M1;
   return n1 * M2 + n2 * M1 >= target * M1 * M2;
+}
+
+// REC (the (Rec, c) tag of the OVER 2 and OVER 3 lists), averages in hundredths.
+//   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
+// With m = smaller and M = bigger of a side's two averages: a = m1/M1, b = m2/M2. Same denominator
+// M1*M2, so compare the numerators an = m1*M2 and bn = m2*M1: c = smaller/bigger of (an, bn).
+// c >= 0.8 <=> 5*smaller >= 4*bigger (0.8 included). Returns c (a number) when c >= 0.8, else null.
+// null too when a or b does not exist (a side with both averages 0) or when a and b are both 0.
+export function recC(hsH: number, hcH: number, asH: number, acH: number): number | null {
+  const M1 = Math.max(hsH, acH);
+  const m1 = Math.min(hsH, acH);
+  const M2 = Math.max(asH, hcH);
+  const m2 = Math.min(asH, hcH);
+  if (M1 <= 0 || M2 <= 0) return null;
+  const an = m1 * M2;
+  const bn = m2 * M1;
+  const hi = Math.max(an, bn);
+  const lo = Math.min(an, bn);
+  if (hi <= 0) return null;
+  return 5 * lo >= 4 * hi ? lo / hi : null;
 }
 
 // GG + OVER 2.5 test on the Neo parts, exact integer maths, averages in hundredths.
@@ -502,6 +529,7 @@ type OverItem = {
   tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
   r: number; // R = X + Y (the OVER 3 list), shown in brackets and used to rank
   rOk: boolean; // R is 3.4 or more (exact integer test), the match is in the OVER 3 list
+  rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2 and OVER 3 lists), else null
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -535,6 +563,12 @@ function tsquareTag(tsH2: number): string {
   if (tsH2 >= TSQUARE_B_CUT) return ' (B, ' + (tsH2 / 10000).toFixed(2) + ')';
   if (tsH2 >= TSQUARE_C_CUT) return ' (C, ' + (tsH2 / 10000).toFixed(2) + ')';
   return '';
+}
+
+// The (Rec, c) tag of the OVER 2 and OVER 3 lists: shown when c is 0.8 or more (rec is not null).
+// c is shown with 2 decimals.
+function recTag(rec: number | null): string {
+  return rec === null ? '' : ' (Rec, ' + rec.toFixed(2) + ')';
 }
 
 // Exact test of |Home point - Away point| <= 0.2, with the four averages in hundredths.
@@ -764,9 +798,10 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   it, then 🎯 when the n check qualifies (Final total 3 with n > 1.5, or Final total above 3 with
 //   n > 2), then n in brackets (3 decimals, on every match of the list), then the tsquare tag when the
 //   match's tsquare is 2.5 or more: (B, tsquare) from 2.9 (included), (C, tsquare) from 2.5 (included)
-//   up to below 2.9 (tsquare with 2 decimals), then the date or league.
+//   up to below 2.9 (tsquare with 2 decimals), then (Rec, c) when c is 0.8 or more, then the date or league.
 //   List 3, OVER 3: the matches with R of 3.4 or more (3.4 included), ranked by R, highest first.
-//   Each entry is the match with its R (3 decimals) in brackets, then the date or league.
+//   Each entry is the match with its R (3 decimals) in brackets, then (Rec, c) when c is 0.8 or more,
+//   then the date or league.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -805,6 +840,7 @@ function overMessages(title: string, items: OverItem[]): string[] {
               i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
               ' (' + m.nValue.toFixed(3) + ')' +
               tsquareTag(m.tsH2) +
+              recTag(m.rec) +
               (m.extra ? '\n' + m.extra : '')
           ),
           ''
@@ -818,7 +854,10 @@ function overMessages(title: string, items: OverItem[]): string[] {
       ? [header3 + '\nNone']
       : pack(
           header3,
-          r34.map((m, i) => i + 1 + ') ' + m.name + ' (' + m.r.toFixed(3) + ')' + (m.extra ? '\n' + m.extra : '')),
+          r34.map(
+            (m, i) =>
+              i + 1 + ') ' + m.name + ' (' + m.r.toFixed(3) + ')' + recTag(m.rec) + (m.extra ? '\n' + m.extra : '')
+          ),
           ''
         );
 
@@ -1007,6 +1046,7 @@ export async function rankCompetition(
         tsH2: tsquare10000(hsH, hcH, asH, acH),
         r: rValue(hsH, hcH, asH, acH),
         rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
+        rec: recC(hsH, hcH, asH, acH),
         extra: when,
         order: i,
       });
@@ -1166,6 +1206,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       tsH2: tsquare10000(hsH, hcH, asH, acH),
       r: rValue(hsH, hcH, asH, acH),
       rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
+      rec: recC(hsH, hcH, asH, acH),
       extra: league,
       order: i,
     });
