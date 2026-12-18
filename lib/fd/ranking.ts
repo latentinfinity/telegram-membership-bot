@@ -73,12 +73,11 @@
 //   b = min(as,hc)/max(as,hc), Home = hs*ac*a, Away = as*hc*b). Exact in 1/10000 (tsquare10000);
 //   2.5 = 25000 (TSQUARE_C_CUT), 2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals,
 //   e.g. (C, 2.64) or (B, 3.10).
-// OVER 3 (football only, list 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
-//   X = ((hs + ac)/2) * a, Y = ((as + hc)/2) * b, R = X + Y. Only the matches with R of 3.4 or more
-//   (3.4 included) are shown, ranked by R, highest first. Each entry is the match with its R (3 decimals)
-//   in brackets, then (Rec, c) when c is 0.8 or more, then the date or league line underneath. A side
-//   whose two averages are both 0 gives 0 for its part (no division by 0). The cut is an exact integer
-//   test (rAtLeast), R_CUT = 340 (hundredths).
+// OVER 3 (football only, list 3): the matches of the OVER 2 list (Final home + away of 3 or more) that
+//   have a Rec value (c of 0.8 or more, see REC below). Each entry is shown with all its OVER 2 data,
+//   exactly like in OVER 2 (home:away, 🎯, n in brackets, the B / C tsquare tag, (Rec, c), then the date
+//   or league line), but the list is ranked by the Rec value c, highest first (same c: higher P first,
+//   then the original order).
 // REC (OVER 2 and OVER 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
 //   (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows (Rec, c) with c in 2 decimals.
 //   Exact integer test (recC): with the averages in hundredths, a = m1/M1 and b = m2/M2 (m = smaller,
@@ -97,7 +96,7 @@
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
 // neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2,
-// tsquare10000, rValue, rAtLeast and recC.
+// tsquare10000 and recC.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -109,9 +108,6 @@ const SHOT_CUT = 57;
 //   tsquare 2.9 or more (2.9 included) = (B, tsquare); from 2.5 (included) up to below 2.9 = (C, tsquare).
 const TSQUARE_B_CUT = 29000;
 const TSQUARE_C_CUT = 25000;
-
-// The cut of the OVER 3 list: R of 3.4 or more (3.4 included), in hundredths (3.4 = 340).
-const R_CUT = 340;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -229,38 +225,6 @@ export function nAbove2(hsH: number, hcH: number, asH: number, acH: number): boo
 // (Used by the (B, tsquare) and (C, tsquare) tags of the OVER 2 list, and the same rule as lib/fd/track.ts.)
 export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number): number {
   return Math.min(hsH, acH) * Math.min(asH, hcH);
-}
-
-// R (the OVER 3 list), averages in hundredths.
-//   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc)
-//   X = ((hs + ac)/2) * a, Y = ((as + hc)/2) * b, R = X + Y
-// With M = max and m = min of a side's two averages in hundredths, that side's part in hundredths is
-//   (M + m) * m / (2 * M).  A side with M = 0 (both averages 0) gives 0.
-// rValue = R as a number (for display and ranking). rAtLeast = exact integer test R >= cutH / 100:
-//   n1/M1 + n2/M2 >= 2*cutH, n = (M + m) * m, cleared of the denominators (BigInt). The cut is included.
-export function rValue(hsH: number, hcH: number, asH: number, acH: number): number {
-  const M1 = Math.max(hsH, acH);
-  const m1 = Math.min(hsH, acH);
-  const M2 = Math.max(asH, hcH);
-  const m2 = Math.min(asH, hcH);
-  const x = M1 > 0 ? ((M1 + m1) * m1) / (2 * M1) : 0;
-  const y = M2 > 0 ? ((M2 + m2) * m2) / (2 * M2) : 0;
-  return (x + y) / 100;
-}
-export function rAtLeast(hsH: number, hcH: number, asH: number, acH: number, cutH: number): boolean {
-  const B = (n: number) => BigInt(n);
-  const M1 = B(Math.max(hsH, acH));
-  const m1 = B(Math.min(hsH, acH));
-  const M2 = B(Math.max(asH, hcH));
-  const m2 = B(Math.min(asH, hcH));
-  const zero = B(0);
-  const target = B(2) * B(cutH);
-  if (M1 === zero && M2 === zero) return zero >= B(cutH);
-  const n1 = (M1 + m1) * m1;
-  const n2 = (M2 + m2) * m2;
-  if (M1 === zero) return n2 >= target * M2;
-  if (M2 === zero) return n1 >= target * M1;
-  return n1 * M2 + n2 * M1 >= target * M1 * M2;
 }
 
 // REC (the (Rec, c) tag of the OVER 2 and OVER 3 lists), averages in hundredths.
@@ -527,8 +491,6 @@ type OverItem = {
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
   tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
-  r: number; // R = X + Y (the OVER 3 list), shown in brackets and used to rank
-  rOk: boolean; // R is 3.4 or more (exact integer test), the match is in the OVER 3 list
   rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2 and OVER 3 lists), else null
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
@@ -569,6 +531,18 @@ function tsquareTag(tsH2: number): string {
 // c is shown with 2 decimals.
 function recTag(rec: number | null): string {
   return rec === null ? '' : ' (Rec, ' + rec.toFixed(2) + ')';
+}
+
+// One entry of the OVER 2 and OVER 3 lists (the same data in both): the match with its home:away,
+// 🎯 when the n check qualifies, n in brackets, the B / C tsquare tag, (Rec, c), then the date or league.
+function overEntry(m: OverItem, i: number): string {
+  return (
+    i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
+    ' (' + m.nValue.toFixed(3) + ')' +
+    tsquareTag(m.tsH2) +
+    recTag(m.rec) +
+    (m.extra ? '\n' + m.extra : '')
+  );
 }
 
 // Exact test of |Home point - Away point| <= 0.2, with the four averages in hundredths.
@@ -799,9 +773,9 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   n > 2), then n in brackets (3 decimals, on every match of the list), then the tsquare tag when the
 //   match's tsquare is 2.5 or more: (B, tsquare) from 2.9 (included), (C, tsquare) from 2.5 (included)
 //   up to below 2.9 (tsquare with 2 decimals), then (Rec, c) when c is 0.8 or more, then the date or league.
-//   List 3, OVER 3: the matches with R of 3.4 or more (3.4 included), ranked by R, highest first.
-//   Each entry is the match with its R (3 decimals) in brackets, then (Rec, c) when c is 0.8 or more,
-//   then the date or league.
+//   List 3, OVER 3: the matches of List 2 that have a Rec value (c of 0.8 or more), with all the same
+//   data as in List 2 (overEntry), ranked by the Rec value c, highest first (same c: higher P first,
+//   a match with no P after those with P, then the original order).
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -833,33 +807,25 @@ function overMessages(title: string, items: OverItem[]): string[] {
   const list2 =
     f3.length === 0
       ? [header2 + '\nNone']
-      : pack(
-          header2,
-          f3.map(
-            (m, i) =>
-              i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
-              ' (' + m.nValue.toFixed(3) + ')' +
-              tsquareTag(m.tsH2) +
-              recTag(m.rec) +
-              (m.extra ? '\n' + m.extra : '')
-          ),
-          ''
-        );
+      : pack(header2, f3.map((m, i) => overEntry(m, i)), '');
 
-  // List 3: R of 3.4 or more (exact test), ranked by R, highest first.
-  const r34 = items.filter((m) => m.rOk).sort((a, b) => b.r - a.r || a.order - b.order);
-  const header3 = 'OVER 3 (R 3.4+) - ' + title + ' (' + r34.length + ')';
+  // List 3: the OVER 2 matches that have a Rec value, ranked by the Rec value c, highest first.
+  const recList = f3
+    .filter((m) => m.rec !== null)
+    .sort((a, b) => {
+      const ra = a.rec as number;
+      const rb = b.rec as number;
+      if (rb !== ra) return rb - ra;
+      if (a.p !== null && b.p !== null && b.p !== a.p) return b.p - a.p;
+      if (a.p !== null && b.p === null) return -1;
+      if (a.p === null && b.p !== null) return 1;
+      return a.order - b.order;
+    });
+  const header3 = 'OVER 3 (OVER 2 matches with Rec) - ' + title + ' (' + recList.length + ')';
   const list3 =
-    r34.length === 0
+    recList.length === 0
       ? [header3 + '\nNone']
-      : pack(
-          header3,
-          r34.map(
-            (m, i) =>
-              i + 1 + ') ' + m.name + ' (' + m.r.toFixed(3) + ')' + recTag(m.rec) + (m.extra ? '\n' + m.extra : '')
-          ),
-          ''
-        );
+      : pack(header3, recList.map((m, i) => overEntry(m, i)), '');
 
   return list1.concat(list2).concat(list3);
 }
@@ -1044,8 +1010,6 @@ export async function rankCompetition(
         target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
         nValue: nOf(hs, hc, as, ac),
         tsH2: tsquare10000(hsH, hcH, asH, acH),
-        r: rValue(hsH, hcH, asH, acH),
-        rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
         rec: recC(hsH, hcH, asH, acH),
         extra: when,
         order: i,
@@ -1204,8 +1168,6 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       target: overTarget(finalHome + finalAway, hsH, hcH, asH, acH),
       nValue: nOf(hs, hc, as, ac),
       tsH2: tsquare10000(hsH, hcH, asH, acH),
-      r: rValue(hsH, hcH, asH, acH),
-      rOk: rAtLeast(hsH, hcH, asH, acH, R_CUT),
       rec: recC(hsH, hcH, asH, acH),
       extra: league,
       order: i,
