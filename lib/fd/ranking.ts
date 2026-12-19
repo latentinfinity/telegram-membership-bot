@@ -1,7 +1,7 @@
 // lib/fd/ranking.ts  (REPLACES the earlier version) - Rankings. Read only. Private chat only.
 // WHAT THE RANKING SHOWS (football, in this order):
 //   1) RATE 1.6+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
-//   7) OVER 3
+//   7) OVER 3   8) OVER 4
 //   The plain WIN list (every side by point) is gone.
 // Home point = ((hs / (1 + hc)) * ac) / (1 + as)
 // Away point = ((as / (1 + ac)) * hc) / (1 + hs)
@@ -78,12 +78,18 @@
 //   exactly like in OVER 2 (home:away, 🎯, n in brackets, the B / C tsquare tag, (Rec, c), then the date
 //   or league line), but the list is ranked by the Rec value c, highest first (same c: higher P first,
 //   then the original order).
-// REC (OVER 2 and OVER 3): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
-//   (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows (Rec, c) with c in 2 decimals.
-//   Exact integer test (recC): with the averages in hundredths, a = m1/M1 and b = m2/M2 (m = smaller,
-//   M = bigger of the side's two averages); compare m1*M2 with m2*M1 (same denominator), c = smaller/bigger
-//   of the two, c >= 0.8 <=> 5*smaller >= 4*bigger. No c (no tag) when a side has both averages 0 (a or b
-//   does not exist) or when a and b are both 0.
+// OVER 4 (football only, list 4): taken from the OVER 3 list. Only the matches with P of 75 or more (75
+//   included, same cut as the OVER (P 75+) list; a match with no P is left out). Score = P x Rec (c),
+//   with the exact P and the exact c. Ranked by that score, highest first (same score: the original
+//   order). Each entry is shown with all its OVER 3 data (home:away, 🎯, n, the B / C tag, (Rec, c)) plus
+//   (P x c = score) before the date or league line, e.g. (P 78.4 x 0.86 = 67.42): P with 1 decimal,
+//   c and the score with 2 decimals.
+// REC (OVER 2, OVER 3 and OVER 4): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
+//   c = min(a,b)/max(a,b) (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows
+//   (Rec, c) with c in 2 decimals. Exact integer test (recC): with the averages in hundredths,
+//   a = m1/M1 and b = m2/M2 (m = smaller, M = bigger of the side's two averages); compare m1*M2 with
+//   m2*M1 (same denominator), c = smaller/bigger of the two, c >= 0.8 <=> 5*smaller >= 4*bigger. No c
+//   (no tag) when a side has both averages 0 (a or b does not exist) or when a and b are both 0.
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -103,6 +109,9 @@ const LIMIT = 3500;
 
 // The cut for the 🎯 of the RATE 1.6+ list: x (home) or y (away) of 57 or more.
 const SHOT_CUT = 57;
+
+// The cut of the OVER (P 75+) list and of the OVER 4 list: P of 75 or more (75 included).
+const P_CUT = 75;
 
 // The cuts for the tsquare tag of the OVER 2 list, in 1/10000 (1.00 = 10000):
 //   tsquare 2.9 or more (2.9 included) = (B, tsquare); from 2.5 (included) up to below 2.9 = (C, tsquare).
@@ -227,7 +236,7 @@ export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number)
   return Math.min(hsH, acH) * Math.min(asH, hcH);
 }
 
-// REC (the (Rec, c) tag of the OVER 2 and OVER 3 lists), averages in hundredths.
+// REC (the (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists), averages in hundredths.
 //   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
 // With m = smaller and M = bigger of a side's two averages: a = m1/M1, b = m2/M2. Same denominator
 // M1*M2, so compare the numerators an = m1*M2 and bn = m2*M1: c = smaller/bigger of (an, bn).
@@ -491,7 +500,7 @@ type OverItem = {
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
   tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
-  rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2 and OVER 3 lists), else null
+  rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists), else null
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -527,20 +536,22 @@ function tsquareTag(tsH2: number): string {
   return '';
 }
 
-// The (Rec, c) tag of the OVER 2 and OVER 3 lists: shown when c is 0.8 or more (rec is not null).
+// The (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists: shown when c is 0.8 or more (rec is not null).
 // c is shown with 2 decimals.
 function recTag(rec: number | null): string {
   return rec === null ? '' : ' (Rec, ' + rec.toFixed(2) + ')';
 }
 
-// One entry of the OVER 2 and OVER 3 lists (the same data in both): the match with its home:away,
-// 🎯 when the n check qualifies, n in brackets, the B / C tsquare tag, (Rec, c), then the date or league.
-function overEntry(m: OverItem, i: number): string {
+// One entry of the OVER 2, OVER 3 and OVER 4 lists (the same data in all): the match with its home:away,
+// 🎯 when the n check qualifies, n in brackets, the B / C tsquare tag, (Rec, c), then the extra text
+// (OVER 4 adds (P x c = score)), then the date or league on the next line.
+function overEntry(m: OverItem, i: number, suffix: string): string {
   return (
     i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
     ' (' + m.nValue.toFixed(3) + ')' +
     tsquareTag(m.tsH2) +
     recTag(m.rec) +
+    suffix +
     (m.extra ? '\n' + m.extra : '')
   );
 }
@@ -764,7 +775,7 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
   return pack(header, entries, footer);
 }
 
-// The football OVER section: three lists. Every entry keeps its date or league line underneath.
+// The football OVER section: four lists. Every entry keeps its date or league line underneath.
 //   List 1, OVER (P 75+): only the matches with P of 75 or more (75 included), ranked by P,
 //   highest first. Each entry is the match with its P (1 decimal), then the date or league.
 //   List 2, OVER 2: the matches with Final home + away of 3 or more (3 included), ranked by P,
@@ -776,10 +787,13 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   List 3, OVER 3: the matches of List 2 that have a Rec value (c of 0.8 or more), with all the same
 //   data as in List 2 (overEntry), ranked by the Rec value c, highest first (same c: higher P first,
 //   a match with no P after those with P, then the original order).
+//   List 4, OVER 4: taken from List 3. Only the matches with P of 75 or more (75 included). Score = P x c
+//   (exact values), ranked by the score, highest first (same score: the original order). Each entry is
+//   the List 3 entry with (P x c = score) added before the date or league line.
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
-    .filter((m) => m.p !== null && m.p >= 75 - 1e-9)
+    .filter((m) => m.p !== null && m.p >= P_CUT - 1e-9)
     .sort((a, b) => (b.p as number) - (a.p as number) || a.order - b.order);
   const header1 = 'OVER (P 75+) - ' + title + ' (' + p75.length + ')';
   const list1 =
@@ -807,7 +821,7 @@ function overMessages(title: string, items: OverItem[]): string[] {
   const list2 =
     f3.length === 0
       ? [header2 + '\nNone']
-      : pack(header2, f3.map((m, i) => overEntry(m, i)), '');
+      : pack(header2, f3.map((m, i) => overEntry(m, i, '')), '');
 
   // List 3: the OVER 2 matches that have a Rec value, ranked by the Rec value c, highest first.
   const recList = f3
@@ -825,9 +839,30 @@ function overMessages(title: string, items: OverItem[]): string[] {
   const list3 =
     recList.length === 0
       ? [header3 + '\nNone']
-      : pack(header3, recList.map((m, i) => overEntry(m, i)), '');
+      : pack(header3, recList.map((m, i) => overEntry(m, i, '')), '');
 
-  return list1.concat(list2).concat(list3);
+  // List 4: the OVER 3 matches with P of 75 or more, ranked by P x c (exact values), highest first.
+  const scored = recList
+    .filter((m) => m.p !== null && m.p >= P_CUT - 1e-9)
+    .map((m) => ({ m, score: (m.p as number) * (m.rec as number) }))
+    .sort((a, b) => b.score - a.score || a.m.order - b.m.order);
+  const header4 = 'OVER 4 (OVER 3 with P 75+, ranked by P x Rec) - ' + title + ' (' + scored.length + ')';
+  const list4 =
+    scored.length === 0
+      ? [header4 + '\nNone']
+      : pack(
+          header4,
+          scored.map((x, i) =>
+            overEntry(
+              x.m,
+              i,
+              ' (P ' + (x.m.p as number).toFixed(1) + ' x ' + (x.m.rec as number).toFixed(2) + ' = ' + x.score.toFixed(2) + ')'
+            )
+          ),
+          ''
+        );
+
+  return list1.concat(list2).concat(list3).concat(list4);
 }
 
 // The basketball OVER RANKING: one single list, highest Score first, then the h list.
