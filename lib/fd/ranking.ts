@@ -1,7 +1,7 @@
 // lib/fd/ranking.ts  (REPLACES the earlier version) - Rankings. Read only. Private chat only.
 // WHAT THE RANKING SHOWS (football, in this order):
 //   1) RATE 1.6+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
-//   7) OVER 3   8) OVER 4
+//   7) OVER 3 (the goal pick of every match)   8) OVER 4 (Over 2.5 confidence 80%+)
 //   The plain WIN list (every side by point) is gone.
 // Home point = ((hs / (1 + hc)) * ac) / (1 + as)
 // Away point = ((as / (1 + ac)) * hc) / (1 + hs)
@@ -73,23 +73,35 @@
 //   b = min(as,hc)/max(as,hc), Home = hs*ac*a, Away = as*hc*b). Exact in 1/10000 (tsquare10000);
 //   2.5 = 25000 (TSQUARE_C_CUT), 2.9 = 29000 (TSQUARE_B_CUT). The value is shown with 2 decimals,
 //   e.g. (C, 2.64) or (B, 3.10).
-// OVER 3 (football only, list 3): the matches of the OVER 2 list (Final home + away of 3 or more) that
-//   have a Rec value (c of 0.8 or more, see REC below). Each entry is shown with all its OVER 2 data,
-//   exactly like in OVER 2 (home:away, 🎯, n in brackets, the B / C tsquare tag, (Rec, c), then the date
-//   or league line), but the list is ranked by the Rec value c, highest first (same c: higher P first,
-//   then the original order).
-// OVER 4 (football only, list 4): taken from the OVER 3 list. Only the matches with P of 75 or more (75
-//   included, same cut as the OVER (P 75+) list; a match with no P is left out). Score = P x Rec (c),
-//   with the exact P and the exact c. Ranked by that score, highest first (same score: the original
-//   order). Each entry is shown with all its OVER 3 data (home:away, 🎯, n, the B / C tag, (Rec, c)) plus
-//   (P x c = score) before the date or league line, e.g. (P 78.4 x 0.86 = 67.42): P with 1 decimal,
-//   c and the score with 2 decimals.
-// REC (OVER 2, OVER 3 and OVER 4): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc),
-//   c = min(a,b)/max(a,b) (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows
-//   (Rec, c) with c in 2 decimals. Exact integer test (recC): with the averages in hundredths,
-//   a = m1/M1 and b = m2/M2 (m = smaller, M = bigger of the side's two averages); compare m1*M2 with
-//   m2*M1 (same denominator), c = smaller/bigger of the two, c >= 0.8 <=> 5*smaller >= 4*bigger. No c
-//   (no tag) when a side has both averages 0 (a or b does not exist) or when a and b are both 0.
+// REC (OVER 2): a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
+//   (c is 1 when a = b). A match with c of 0.8 or more (0.8 included) shows (Rec, c) with c in 2 decimals.
+//   Exact integer test (recC): with the averages in hundredths, a = m1/M1 and b = m2/M2 (m = smaller,
+//   M = bigger of the side's two averages); compare m1*M2 with m2*M1 (same denominator), c = smaller/bigger
+//   of the two, c >= 0.8 <=> 5*smaller >= 4*bigger. No c (no tag) when a side has both averages 0 (a or b
+//   does not exist) or when a and b are both 0.
+// GOAL PICK (OVER 3 and OVER 4, football only), from goalPick:
+//   Home: a = (hs*ac)^(1/2), c = min(hs,ac)/max(hs,ac), y = a*c.
+//   Away: b = (as*hc)^(1/2), d = min(as,hc)/max(as,hc), z = b*d.
+//   t = a + b. Home:Away = a and b rounded to the nearest whole number (0.5 up). Y:Z = y and z rounded the
+//   same way. Since a*c = min^(3/2)/max^(1/2), y = (min^3 / max)^(1/2): every cut and every rounding is an
+//   exact integer test on the hundredths (minH^3 against (cut*100)^2 * maxH, BigInt).
+//   Markets of a side (y; z for the away side): y from 1 (included) up to below 1.6 -> Over 0.5 for that
+//   side, confidence = y/1.6*100. y of 1.6 or more -> Over 1.5 for that side only (not also Over 0.5),
+//   confidence = min(y/2.2*100, 100). y below 1 -> no market.
+//   Over 2.5 confidence = min((y+z)/3*100, 100), y and z NOT rounded.
+//   THE PICK of a match: if the rounded Y + Z is 3 or more -> the biggest confidence among the Home market,
+//   the Away market and Over 2.5 (same confidence: Over 2.5 first, then Over 1.5, then Over 0.5; still
+//   equal: Home before Away). If the rounded Y + Z is below 3 -> only Home Over 0.5 and Away Over 0.5 are
+//   checked, one counts only when its confidence is 75 or more (y >= 1.2, exact), and only the bigger one
+//   is kept. A match with no pick is not in OVER 3.
+// OVER 3 (football only, list 3): the pick of every match that has one, ranked by its confidence, highest
+//   first (same confidence: Over 2.5, then Over 1.5, then Over 0.5, then the original order). Each entry:
+//   the match, the pick with its confidence (1 decimal), then the line "t | Home:Away | Y:Z", then the
+//   date or league line.
+// OVER 4 (football only, list 4): every match with Over 2.5 confidence of 80 or more (that is y + z of
+//   2.4 or more), ranked by y + z (not rounded), highest first (many are at the 100 cap, so the sum keeps
+//   the order meaningful; same sum: the original order). Same entry format as OVER 3 with the pick shown
+//   as Over 2.5.
 // BASKETBALL main list: every match, highest Score (X + Y) first. Bracket number: Score - 10, floored.
 // BASKETBALL h LIST (after the basketball main list): ALL matches (no 3+ cut), ranked by h,
 //   highest first. A match with both conceded averages 0 has no g and is left out.
@@ -102,7 +114,7 @@
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
 // neoParts400, qValue, cAtLeast65, studyRate, finalSide, finalT300, shotAtLeast, nAbove15, nAbove2,
-// tsquare10000 and recC.
+// tsquare10000, recC and goalPick.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -110,13 +122,16 @@ const LIMIT = 3500;
 // The cut for the 🎯 of the RATE 1.6+ list: x (home) or y (away) of 57 or more.
 const SHOT_CUT = 57;
 
-// The cut of the OVER (P 75+) list and of the OVER 4 list: P of 75 or more (75 included).
+// The cut of the OVER (P 75+) list: P of 75 or more (75 included).
 const P_CUT = 75;
 
 // The cuts for the tsquare tag of the OVER 2 list, in 1/10000 (1.00 = 10000):
 //   tsquare 2.9 or more (2.9 included) = (B, tsquare); from 2.5 (included) up to below 2.9 = (C, tsquare).
 const TSQUARE_B_CUT = 29000;
 const TSQUARE_C_CUT = 25000;
+
+// The cut of the OVER 4 list: Over 2.5 confidence of 80 or more (80 included).
+const OVER25_CONF_CUT = 80;
 
 export function homePoint(hs: number, hc: number, as: number, ac: number): number {
   return ((hs / (1 + hc)) * ac) / (1 + as);
@@ -236,7 +251,7 @@ export function tsquare10000(hsH: number, hcH: number, asH: number, acH: number)
   return Math.min(hsH, acH) * Math.min(asH, hcH);
 }
 
-// REC (the (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists), averages in hundredths.
+// REC (the (Rec, c) tag of the OVER 2 list), averages in hundredths.
 //   a = min(hs,ac)/max(hs,ac), b = min(as,hc)/max(as,hc), c = min(a,b)/max(a,b)
 // With m = smaller and M = bigger of a side's two averages: a = m1/M1, b = m2/M2. Same denominator
 // M1*M2, so compare the numerators an = m1*M2 and bn = m2*M1: c = smaller/bigger of (an, bn).
@@ -254,6 +269,113 @@ export function recC(hsH: number, hcH: number, asH: number, acH: number): number
   const lo = Math.min(an, bn);
   if (hi <= 0) return null;
   return 5 * lo >= 4 * hi ? lo / hi : null;
+}
+
+// GOAL PICK (the OVER 3 and OVER 4 lists), averages in hundredths.
+//   Home: a = (hs*ac)^(1/2), c = min(hs,ac)/max(hs,ac), y = a*c
+//   Away: b = (as*hc)^(1/2), d = min(as,hc)/max(as,hc), z = b*d
+//   t = a + b. a*c = (min*max)^(1/2) * min/max = (min^3 / max)^(1/2), so with m = the smaller and
+//   M = the bigger of the side's two averages in hundredths: y*100 = (m^3 / M)^(1/2) and y^2 is exact:
+//     y >= k  <=>  m^3 >= (100*k)^2 * M      (k = 1: 10000, k = 1.6: 25600, k = 1.2: 14400)
+//   Rounding to the nearest whole number (0.5 up): rounded y >= j  <=>  m^3 >= (100*j - 50)^2 * M.
+//   a (and b) the same way: a*100 = (hsH*acH)^(1/2), rounded a >= j <=> hsH*acH >= (100*j - 50)^2.
+//   A side whose two averages are both 0 gives 0 for everything (no division by 0).
+// Markets: y from 1 up to below 1.6 -> Over 0.5 (confidence y/1.6*100); y of 1.6 or more -> Over 1.5 only
+// (confidence min(y/2.2*100, 100)); y below 1 -> none. Over 2.5 confidence = min((y+z)/3*100, 100).
+export type GoalMarket = { label: string; conf: number; prio: number };
+export type GoalPick = {
+  a: number; // Home a (a number)
+  b: number; // Away b
+  y: number; // Home y (not rounded)
+  z: number; // Away z (not rounded)
+  t: number; // a + b
+  ra: number; // a rounded (Home:Away)
+  rb: number; // b rounded
+  ry: number; // y rounded (Y:Z)
+  rz: number; // z rounded
+  over25: number; // Over 2.5 confidence (y and z not rounded)
+  sumYZ: number; // y + z (not rounded)
+  pick: GoalMarket | null; // the pick of the match (null = no pick)
+};
+
+type SideGoal = { root: number; y: number; ry: number; rr: number; ge1: boolean; ge16: boolean; ge12: boolean };
+
+function sideGoal(xH: number, yH: number): SideGoal {
+  const B = (n: number) => BigInt(n);
+  const mn = Math.min(xH, yH);
+  const mx = Math.max(xH, yH);
+  const prod = B(xH) * B(yH);
+  // rounded a (or b): the biggest j with prod >= (100*j - 50)^2
+  let rr = 0;
+  while (rr < 200 && prod >= B((100 * (rr + 1) - 50) * (100 * (rr + 1) - 50))) rr++;
+  const root = Math.sqrt(xH * yH) / 100;
+  if (mx <= 0 || mn <= 0) {
+    return { root, y: 0, ry: 0, rr, ge1: false, ge16: false, ge12: false };
+  }
+  const cube = B(mn) * B(mn) * B(mn);
+  const M = B(mx);
+  // rounded y: the biggest j with cube >= (100*j - 50)^2 * M
+  let ry = 0;
+  while (ry < 200 && cube >= B((100 * (ry + 1) - 50) * (100 * (ry + 1) - 50)) * M) ry++;
+  return {
+    root,
+    y: Math.sqrt((mn * mn * mn) / mx) / 100,
+    ry,
+    rr,
+    ge1: cube >= B(10000) * M,
+    ge16: cube >= B(25600) * M,
+    ge12: cube >= B(14400) * M,
+  };
+}
+
+export function goalPick(hsH: number, hcH: number, asH: number, acH: number): GoalPick {
+  const h = sideGoal(hsH, acH); // Home: hs and ac
+  const w = sideGoal(asH, hcH); // Away: as and hc
+  const sumYZ = h.y + w.y;
+  const over25 = Math.min((sumYZ / 3) * 100, 100);
+
+  // The market of a side (null when y is below 1).
+  const market = (s: SideGoal, who: string): GoalMarket | null => {
+    if (s.ge16) return { label: who + ' Over 1.5', conf: Math.min((s.y / 2.2) * 100, 100), prio: 2 };
+    if (s.ge1) return { label: who + ' Over 0.5', conf: (s.y / 1.6) * 100, prio: 1 };
+    return null;
+  };
+  const homeM = market(h, 'Home');
+  const awayM = market(w, 'Away');
+
+  let pick: GoalMarket | null = null;
+  const better = (cur: GoalMarket | null, c: GoalMarket | null): GoalMarket | null => {
+    if (c === null) return cur;
+    if (cur === null) return c;
+    if (c.conf > cur.conf) return c;
+    if (c.conf === cur.conf && c.prio > cur.prio) return c;
+    return cur;
+  };
+  if (h.ry + w.ry >= 3) {
+    // Rounded Y + Z of 3 or more: the biggest confidence of the Home market, the Away market and Over 2.5.
+    pick = better(pick, homeM);
+    pick = better(pick, awayM);
+    pick = better(pick, { label: 'Over 2.5', conf: over25, prio: 3 });
+  } else {
+    // Below 3: only Home Over 0.5 and Away Over 0.5, one counts when its confidence is 75 or more (y >= 1.2).
+    if (homeM !== null && homeM.prio === 1 && h.ge12) pick = better(pick, homeM);
+    if (awayM !== null && awayM.prio === 1 && w.ge12) pick = better(pick, awayM);
+  }
+
+  return {
+    a: h.root,
+    b: w.root,
+    y: h.y,
+    z: w.y,
+    t: h.root + w.root,
+    ra: h.rr,
+    rb: w.rr,
+    ry: h.ry,
+    rz: w.ry,
+    over25,
+    sumYZ,
+    pick,
+  };
 }
 
 // GG + OVER 2.5 test on the Neo parts, exact integer maths, averages in hundredths.
@@ -500,7 +622,8 @@ type OverItem = {
   target: boolean; // 🎯 (OVER 2 list): Final total 3 with n > 1.5, or Final total above 3 with n > 2
   nValue: number; // n = (hs*hc*as*ac)^(1/4), shown in brackets in the OVER 2 list
   tsH2: number; // tsquare in 1/10000 (exact): (B, tsquare) when 2.9 or more, (C, tsquare) from 2.5 up to below 2.9
-  rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists), else null
+  rec: number | null; // c when c >= 0.8 (the (Rec, c) tag of the OVER 2 list), else null
+  goal: GoalPick; // the goal pick data (OVER 3 and OVER 4 lists)
   extra: string; // the date (league matches) or the league (pasted matches)
   order: number;
 };
@@ -536,22 +659,31 @@ function tsquareTag(tsH2: number): string {
   return '';
 }
 
-// The (Rec, c) tag of the OVER 2, OVER 3 and OVER 4 lists: shown when c is 0.8 or more (rec is not null).
+// The (Rec, c) tag of the OVER 2 list: shown when c is 0.8 or more (rec is not null).
 // c is shown with 2 decimals.
 function recTag(rec: number | null): string {
   return rec === null ? '' : ' (Rec, ' + rec.toFixed(2) + ')';
 }
 
-// One entry of the OVER 2, OVER 3 and OVER 4 lists (the same data in all): the match with its home:away,
-// 🎯 when the n check qualifies, n in brackets, the B / C tsquare tag, (Rec, c), then the extra text
-// (OVER 4 adds (P x c = score)), then the date or league on the next line.
-function overEntry(m: OverItem, i: number, suffix: string): string {
+// One entry of the OVER 2 list: the match with its home:away, 🎯 when the n check qualifies, n in
+// brackets, the B / C tsquare tag, (Rec, c), then the date or league on the next line.
+function overEntry(m: OverItem, i: number): string {
   return (
     i + 1 + ') ' + m.name + '   ' + m.fh + ':' + m.fa + (m.target ? ' 🎯' : '') +
     ' (' + m.nValue.toFixed(3) + ')' +
     tsquareTag(m.tsH2) +
     recTag(m.rec) +
-    suffix +
+    (m.extra ? '\n' + m.extra : '')
+  );
+}
+
+// One entry of the OVER 3 and OVER 4 lists: the match with the pick and its confidence (1 decimal), then
+// the line t | Home:Away | Y:Z, then the date or league.
+function goalEntry(m: OverItem, i: number, label: string, conf: number): string {
+  const g = m.goal;
+  return (
+    i + 1 + ') ' + m.name + '   ' + label + ' (' + conf.toFixed(1) + '%)' +
+    '\nt ' + g.t.toFixed(2) + ' | Home:Away ' + g.ra + ':' + g.rb + ' | Y:Z ' + g.ry + ':' + g.rz +
     (m.extra ? '\n' + m.extra : '')
   );
 }
@@ -784,12 +916,10 @@ function hListBasketMessages(title: string, items: OverItem[]): string[] {
 //   n > 2), then n in brackets (3 decimals, on every match of the list), then the tsquare tag when the
 //   match's tsquare is 2.5 or more: (B, tsquare) from 2.9 (included), (C, tsquare) from 2.5 (included)
 //   up to below 2.9 (tsquare with 2 decimals), then (Rec, c) when c is 0.8 or more, then the date or league.
-//   List 3, OVER 3: the matches of List 2 that have a Rec value (c of 0.8 or more), with all the same
-//   data as in List 2 (overEntry), ranked by the Rec value c, highest first (same c: higher P first,
-//   a match with no P after those with P, then the original order).
-//   List 4, OVER 4: taken from List 3. Only the matches with P of 75 or more (75 included). Score = P x c
-//   (exact values), ranked by the score, highest first (same score: the original order). Each entry is
-//   the List 3 entry with (P x c = score) added before the date or league line.
+//   List 3, OVER 3: the goal pick of every match that has one, ranked by its confidence, highest first
+//   (same confidence: Over 2.5, then Over 1.5, then Over 0.5, then the original order).
+//   List 4, OVER 4: every match with Over 2.5 confidence of 80 or more, ranked by y + z (not rounded),
+//   highest first (same sum: the original order).
 function overMessages(title: string, items: OverItem[]): string[] {
   // List 1
   const p75 = items
@@ -821,46 +951,37 @@ function overMessages(title: string, items: OverItem[]): string[] {
   const list2 =
     f3.length === 0
       ? [header2 + '\nNone']
-      : pack(header2, f3.map((m, i) => overEntry(m, i, '')), '');
+      : pack(header2, f3.map((m, i) => overEntry(m, i)), '');
 
-  // List 3: the OVER 2 matches that have a Rec value, ranked by the Rec value c, highest first.
-  const recList = f3
-    .filter((m) => m.rec !== null)
+  // List 3: the pick of every match that has one, ranked by its confidence.
+  const picked = items
+    .filter((m) => m.goal.pick !== null)
     .sort((a, b) => {
-      const ra = a.rec as number;
-      const rb = b.rec as number;
-      if (rb !== ra) return rb - ra;
-      if (a.p !== null && b.p !== null && b.p !== a.p) return b.p - a.p;
-      if (a.p !== null && b.p === null) return -1;
-      if (a.p === null && b.p !== null) return 1;
+      const pa = a.goal.pick as GoalMarket;
+      const pb = b.goal.pick as GoalMarket;
+      if (pb.conf !== pa.conf) return pb.conf - pa.conf;
+      if (pb.prio !== pa.prio) return pb.prio - pa.prio;
       return a.order - b.order;
     });
-  const header3 = 'OVER 3 (OVER 2 matches with Rec) - ' + title + ' (' + recList.length + ')';
+  const header3 = 'OVER 3 (goal pick of the match) - ' + title + ' (' + picked.length + ')';
   const list3 =
-    recList.length === 0
+    picked.length === 0
       ? [header3 + '\nNone']
-      : pack(header3, recList.map((m, i) => overEntry(m, i, '')), '');
-
-  // List 4: the OVER 3 matches with P of 75 or more, ranked by P x c (exact values), highest first.
-  const scored = recList
-    .filter((m) => m.p !== null && m.p >= P_CUT - 1e-9)
-    .map((m) => ({ m, score: (m.p as number) * (m.rec as number) }))
-    .sort((a, b) => b.score - a.score || a.m.order - b.m.order);
-  const header4 = 'OVER 4 (OVER 3 with P 75+, ranked by P x Rec) - ' + title + ' (' + scored.length + ')';
-  const list4 =
-    scored.length === 0
-      ? [header4 + '\nNone']
       : pack(
-          header4,
-          scored.map((x, i) =>
-            overEntry(
-              x.m,
-              i,
-              ' (P ' + (x.m.p as number).toFixed(1) + ' x ' + (x.m.rec as number).toFixed(2) + ' = ' + x.score.toFixed(2) + ')'
-            )
-          ),
+          header3,
+          picked.map((m, i) => goalEntry(m, i, (m.goal.pick as GoalMarket).label, (m.goal.pick as GoalMarket).conf)),
           ''
         );
+
+  // List 4: Over 2.5 confidence of 80 or more, ranked by y + z (not rounded), highest first.
+  const over80 = items
+    .filter((m) => m.goal.over25 >= OVER25_CONF_CUT - 1e-9)
+    .sort((a, b) => b.goal.sumYZ - a.goal.sumYZ || a.order - b.order);
+  const header4 = 'OVER 4 (Over 2.5 confidence 80%+) - ' + title + ' (' + over80.length + ')';
+  const list4 =
+    over80.length === 0
+      ? [header4 + '\nNone']
+      : pack(header4, over80.map((m, i) => goalEntry(m, i, 'Over 2.5', m.goal.over25)), '');
 
   return list1.concat(list2).concat(list3).concat(list4);
 }
@@ -1046,6 +1167,7 @@ export async function rankCompetition(
         nValue: nOf(hs, hc, as, ac),
         tsH2: tsquare10000(hsH, hcH, asH, acH),
         rec: recC(hsH, hcH, asH, acH),
+        goal: goalPick(hsH, hcH, asH, acH),
         extra: when,
         order: i,
       });
@@ -1204,6 +1326,7 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
       nValue: nOf(hs, hc, as, ac),
       tsH2: tsquare10000(hsH, hcH, asH, acH),
       rec: recC(hsH, hcH, asH, acH),
+      goal: goalPick(hsH, hcH, asH, acH),
       extra: league,
       order: i,
     });
