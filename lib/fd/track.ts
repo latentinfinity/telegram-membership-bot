@@ -14,17 +14,16 @@
 //   RX 2+ BY NUMBER OF SYMBOLS and RX 2+ BY RX SIZE: see the blocks below.
 //   SYMBOLS OUTSIDE RX (independent study): ⭐, 💥, ❤️ and ✅ applied to EVERY side.
 //   DRAW: matches in the Draw list; hit = ended level.
-//   RATE STUDY (the ranking's RATE 1.6+ section): Rate 1.6+ and Rate 2+ (studyRate from ranking.ts)
-//   -> how often the predicted side (bigger t) won, split inside / outside RX 2+.
-//   RATE 1.6+ BY SYMBOL: for the predicted side of every Rate 1.6+ match, with and without each of
-//   ✅ ⭐ ❤️ 💥 🎯: how often it won. This shows which symbol pushes the accuracy.
-//   🎯 on the Rate list (shot) = the side's own shot value is 57 or more (shotAtLeast from ranking.ts):
-//     home a = (hs*(1/hc)*ac*(1/as))^(1/4), x = a/(1+a)*100; away b = (as*(1/ac)*hc*(1/hs))^(1/4),
-//     y = b/(1+b)*100. (b = 1/a, so x + y = 100.)
-//   DOUBLE CHANCE: the supported side (bigger t) wins OR the match is a draw. Tracked for Rate 1.6+,
-//   Rate 1.6+ with 🎯, Rate 1.6+ without 🎯 and Rate 2+. Baseline: any side does not lose.
-//   x/y SHOT (independent study): for EVERY match, the side whose x or y reaches the cut (55, 57, 60,
-//   65): how often that side won, split by whether it is the Rate 1.6+ supported side.
+//   RATE STUDY (the ranking's RATE 1.6+ section): the rate of a team is the fourth root of its ratio:
+//     Home a = (hs*(1/hc)*ac*(1/as))^(1/4), Away b = (as*(1/ac)*hc*(1/hs))^(1/4) = 1/a.
+//     Rate 1.6+ and Rate 2+ (studyRate from ranking.ts) -> how often the supported team (the team with the
+//     rate above 1) won, split inside / outside RX 2+. No tH/tA, no a/(1+a)*100 and no 🎯 any more.
+//   RATE 1.6+ BY SYMBOL: for the supported team of every Rate 1.6+ match, with and without each of
+//   ✅ ⭐ ❤️ 💥: how often it won. This shows which symbol pushes the accuracy.
+//   DOUBLE CHANCE: the supported team wins OR the match is a draw. Tracked for Rate 1.6+ and Rate 2+.
+//   Baseline: any side does not lose.
+//   RATE CUTS (independent study): for EVERY match, the team whose rate reaches the cut (1.2, 1.4, 1.6,
+//   1.8, 2): how often that team won, split by whether it is an RX 2+ side (rateAtLeast from ranking.ts).
 //   N CHECK (the OVER 2 list): n = (hs*hc*as*ac)^(1/4). Final total (predicted home + away) exactly 3:
 //   n above 1.5 against n of 1.5 or less -> Over 1.5 (2+ goals). Final total above 3 (4 or more): n above 2
 //   against n of 2 or less -> Over 2.5 (3+ goals). Exact integer maths (nAbove15, nAbove2 from ranking.ts).
@@ -63,7 +62,7 @@ import {
   studyRate,
   finalSide,
   finalT300,
-  shotAtLeast,
+  rateAtLeast,
   nAbove15,
   nAbove2,
 } from '@/lib/fd/ranking';
@@ -73,8 +72,16 @@ const MAX_PAGES = 40;
 const SMALL_SAMPLE = 30;
 const COLS = 'fd_match_id, comp_code, hs, hc, asc_, ac, real_home, real_away';
 const TG_LIMIT = 3500; // Telegram refuses messages over 4096 characters
-const SHOT_CUT = 57; // the cut of the 🎯 on the RATE 1.6+ list
-const SHOT_TIERS = [55, 57, 60, 65]; // the cuts of the independent x/y shot study
+
+// The cuts of the independent rate study: the team whose rate reaches the cut (num/den, included).
+// The rate is the fourth-root value: 1.2 = 6/5, 1.4 = 7/5, 1.6 = 8/5, 1.8 = 9/5, 2 = 2/1.
+const RATE_CUTS = [
+  { label: '1.2', num: 6, den: 5 },
+  { label: '1.4', num: 7, den: 5 },
+  { label: '1.6', num: 8, den: 5 },
+  { label: '1.8', num: 9, den: 5 },
+  { label: '2', num: 2, den: 1 },
+];
 
 // TSQUARE bands, in 1/10000 (1.00 = 10000). lo is included, hi is not included.
 const TS_BANDS = [
@@ -465,22 +472,22 @@ function rateLines(label: string, s: Sym): string[] {
   const inW = s.all.won - s.out.won;
   return [
     label + ': ' + s.all.n + ' matches',
-    '  Predicted side won: ' + fpct(s.all.won, s.all.n),
-    '  Predicted side is an RX 2+ side: ' + inN + ' matches, won ' + fpct(inW, inN),
-    '  Predicted side outside RX 2+: ' + s.out.n + ' matches, won ' + fpct(s.out.won, s.out.n),
+    '  Supported team won: ' + fpct(s.all.won, s.all.n),
+    '  Supported team is an RX 2+ side: ' + inN + ' matches, won ' + fpct(inW, inN),
+    '  Supported team outside RX 2+: ' + s.out.n + ' matches, won ' + fpct(s.out.won, s.out.n),
   ];
 }
-// One x/y shot line: all sides with the cut, the Rate 1.6+ supported side (all minus out) and the rest.
-function shotLine(label: string, s: Sym): string {
+// One rate cut line: all teams that reach the cut, the ones that are RX 2+ sides (all minus out) and the rest.
+function rateCutLine(label: string, s: Sym): string {
   const inN = s.all.n - s.out.n;
   const inW = s.all.won - s.out.won;
   return (
     label + ': ' + s.all.n + ' sides, won ' + fpct(s.all.won, s.all.n) +
-    ' | the Rate 1.6+ side ' + inN + ', won ' + fpct(inW, inN) +
-    ' | not the Rate 1.6+ side ' + s.out.n + ', won ' + fpct(s.out.won, s.out.n)
+    ' | RX 2+ side ' + inN + ', won ' + fpct(inW, inN) +
+    ' | not RX 2+ ' + s.out.n + ', won ' + fpct(s.out.won, s.out.n)
   );
 }
-// A symbol split: the predicted side with the symbol (w) and without it (wo).
+// A symbol split: the supported team with the symbol (w) and without it (wo).
 type Split = { w: WinCount; wo: WinCount };
 const newSplit = (): Split => ({ w: newWin(), wo: newWin() });
 function addSplit(s: Split, has: boolean, won: boolean) {
@@ -537,15 +544,13 @@ export async function trackMessages(
     const symBoom = newSym(); // 💥 on every side
     const symHeart = newSym(); // ❤️ (T 60+) on every side
     const symTickMain = newSym(); // ✅ (D2 3+): the side with the bigger main point
-    const rate16 = newSym(); // Rate study: Rate 1.6+ -> the predicted side won
-    const rate2 = newSym(); // Rate study: Rate 2+ -> the predicted side won
-    const rateBySym = { tick: newSplit(), star: newSplit(), heart: newSplit(), boom: newSplit(), shot: newSplit() }; // Rate 1.6+ by symbol
+    const rate16 = newSym(); // Rate study: Rate 1.6+ -> the supported team won
+    const rate2 = newSym(); // Rate study: Rate 2+ -> the supported team won
+    const rateBySym = { tick: newSplit(), star: newSplit(), heart: newSplit(), boom: newSplit() }; // Rate 1.6+ by symbol
     let rateNoResult = 0; // matches with a zero average (no rate result)
-    const dcRate16 = newWin(); // double chance: Rate 1.6+ supported side wins or draw
-    const dcRate16Shot = newWin(); // same, Rate 1.6+ with 🎯
-    const dcRate16NoShot = newWin(); // same, Rate 1.6+ without 🎯
+    const dcRate16 = newWin(); // double chance: Rate 1.6+ supported team wins or draw
     const dcRate2 = newWin(); // same, Rate 2+
-    const shotSym = SHOT_TIERS.map(() => newSym()); // x/y shot study: the side at or above each cut
+    const rateCutSym = RATE_CUTS.map(() => newSym()); // rate cuts study: the team at or above each cut
     const n15Hi = newWin(); // Final total = 3 and n > 1.5 -> Over 1.5 (2+ goals)
     const n15Lo = newWin(); // Final total = 3 and n <= 1.5 -> Over 1.5 (2+ goals)
     const n2Hi = newWin(); // Final total 4+ and n > 2 -> Over 2.5 (3+ goals)
@@ -775,14 +780,12 @@ export async function trackMessages(
         addWin(nAbove2(hsH, hcH, asH, acH) ? n2Hi : n2Lo, goals >= 3);
       }
 
-      // RATE STUDY (independent, every match): Rate 1.6+ and Rate 2+ -> the predicted side (the side
-      // with the bigger t) won, split by whether that side is an RX 2+ side. A zero average = no result.
-      // Rate 1.6+ is also split by each symbol of the predicted side (✅ ⭐ ❤️ 💥 🎯 shot 57+).
-      // DOUBLE CHANCE: the predicted side wins or the match is a draw (the side does not lose).
+      // RATE STUDY (independent, every match): the rate of a team is the fourth-root value
+      // (Home a = (hs*(1/hc)*ac*(1/as))^(1/4), Away b = 1/a). Rate 1.6+ and Rate 2+ -> the supported team
+      // (the team with the rate above 1) won, split by whether that team is an RX 2+ side. A zero average
+      // = no result. Rate 1.6+ is also split by each symbol of the supported team (✅ ⭐ ❤️ 💥).
+      // DOUBLE CHANCE: the supported team wins or the match is a draw (the team does not lose).
       const sr = studyRate(hsH, hcH, asH, acH);
-      const shotMain = shotAtLeast(hsH, hcH, asH, acH, SHOT_CUT);
-      const rateHome = sr !== null && sr.ge16 && sr.side === 'Home';
-      const rateAway = sr !== null && sr.ge16 && sr.side === 'Away';
       if (sr === null) {
         rateNoResult++;
       } else {
@@ -795,26 +798,23 @@ export async function trackMessages(
           const rxP = isHome ? (ap > 0 ? hp / ap : null) : hp > 0 ? ap / hp : null;
           const rtP = hr !== null ? (isHome ? hr.rateHome : hr.rateAway) : null;
           const tP = rxP !== null && rtP !== null ? trustT(rxP, rtP) : null;
-          const hasShot = isHome ? shotMain.home : shotMain.away;
           addSplit(rateBySym.tick, rxTick, predictedWon);
           addSplit(rateBySym.star, isHome ? xy.x > xy.y : xy.y > xy.x, predictedWon);
           addSplit(rateBySym.heart, tP !== null && tP >= 60, predictedWon);
           addSplit(rateBySym.boom, isHome ? bm.home : bm.away, predictedWon);
-          addSplit(rateBySym.shot, hasShot, predictedWon);
-          // Double chance: the supported side does not lose.
+          // Double chance: the supported team does not lose.
           const notLost = isHome ? !awayWon : !homeWon;
           addWin(dcRate16, notLost);
-          addWin(hasShot ? dcRate16Shot : dcRate16NoShot, notLost);
           if (sr.ge2) addWin(dcRate2, notLost);
         }
       }
 
-      // x/y SHOT (independent study): for every match, the side whose x or y reaches each cut
-      // (x + y = 100, so at most one side). Counted for all, and apart when it is not the Rate 1.6+ side.
-      SHOT_TIERS.forEach((cut, k) => {
-        const sh = shotAtLeast(hsH, hcH, asH, acH, cut);
-        if (sh.home) addSym(shotSym[k], homeWon, rateHome);
-        if (sh.away) addSym(shotSym[k], awayWon, rateAway);
+      // RATE CUTS (independent study): for every match, the team whose rate reaches each cut
+      // (the rate is above 1 for one team only). Counted for all, and apart when it is not an RX 2+ side.
+      RATE_CUTS.forEach((rc, k) => {
+        const rt = rateAtLeast(hsH, hcH, asH, acH, rc.num, rc.den);
+        if (rt.home) addSym(rateCutSym[k], homeWon, q.home);
+        if (rt.away) addSym(rateCutSym[k], awayWon, q.away);
       });
 
       // OVER P: A = f (2 decimals), B = NeoSum. P 75+ (the OVER list) and P 80+ -> Over 3.5 and Over 2.5.
@@ -942,28 +942,25 @@ export async function trackMessages(
     out.push('Draw list matches: ' + drawMatches + ', ended level ' + drawHits + ' (' + (drawMatches > 0 ? Math.round((drawHits * 100) / drawMatches) + '%' : '-') + ')');
     out.push(line('Difference', drawAcc, 'draws', 'others'));
     out.push('');
-    out.push('RATE STUDY (the ranking RATE 1.6+ section; every match, not only RX 2+)');
+    out.push('RATE STUDY (the ranking RATE 1.6+ section; the rate is the fourth-root value; every match, not only RX 2+)');
     rateLines('Rate 1.6+', rate16).forEach((l) => out.push(l));
     rateLines('Rate 2+', rate2).forEach((l) => out.push(l));
     if (rateNoResult > 0) out.push('No rate result (a zero average): ' + rateNoResult + ' matches');
     out.push('');
-    out.push('RATE 1.6+ BY SYMBOL (the predicted side; which symbol pushes the accuracy?)');
+    out.push('RATE 1.6+ BY SYMBOL (the supported team; which symbol pushes the accuracy?)');
     out.push(splitLine('✅', rateBySym.tick));
     out.push(splitLine('⭐', rateBySym.star));
     out.push(splitLine('❤️', rateBySym.heart));
     out.push(splitLine('💥', rateBySym.boom));
-    out.push(splitLine('🎯 (x/y ' + SHOT_CUT + '+)', rateBySym.shot));
     out.push('');
-    out.push('DOUBLE CHANCE (the Rate 1.6+ supported side wins or the match is a draw)');
+    out.push('DOUBLE CHANCE (the Rate 1.6+ supported team wins or the match is a draw)');
     out.push('Baseline, any side does not lose: ' + fpct(matches + drawCount, matches * 2));
     out.push(hitLine('Rate 1.6+', dcRate16, 'double chance'));
-    out.push(hitLine('Rate 1.6+ with 🎯', dcRate16Shot, 'double chance'));
-    out.push(hitLine('Rate 1.6+ without 🎯', dcRate16NoShot, 'double chance'));
     out.push(hitLine('Rate 2+', dcRate2, 'double chance'));
     out.push('');
-    out.push('x/y SHOT (independent: every match, the side whose x or y reaches the cut; x + y = 100)');
-    SHOT_TIERS.forEach((cut, k) => {
-      out.push(shotLine('x/y ' + cut + '+', shotSym[k]));
+    out.push('RATE CUTS (independent: every match, the team whose rate reaches the cut; the rate is above 1 for one team only)');
+    RATE_CUTS.forEach((rc, k) => {
+      out.push(rateCutLine('Rate ' + rc.label + '+', rateCutSym[k]));
     });
     out.push('');
     out.push('N CHECK (the OVER 2 list; n = (hs x hc x as x ac)^(1/4); Final total = predicted home + away)');
@@ -1060,11 +1057,11 @@ export async function trackMessages(
     out.push('Symbols: ✅ = D2 3+ (D2 = |X - Y|, X = hs/hc + ac/as, Y = as/ac + hc/hs). ⭐ = the side X:Y number was bigger than its opponent. ❤️ = T (trust) was 60 or more. 💥 = the Neo rate (Neo Home/Neo Away for a home side, Neo Away/Neo Home for an away side) was 2 or more. A draw counts as not winning.');
     out.push('RX 2+ by number of symbols = how many of ✅ ⭐ ❤️ 💥 an RX 2+ side has. RX 2+ by rx size = rx from 2 up to 3, from 3 up to 4, and 4 or more, each split by with / without ❤️.');
     out.push('Symbols outside RX: the same rules on every side (2 sides per match). All sides = every side with the symbol. Outside RX 2+ = only the sides with the symbol that are not RX 2+ sides. ❤️ uses the side rx whatever its value. ✅ is one number for the match: the side with the bigger main point is counted. Compare each line with the baseline above.');
-    out.push('Rate study: tH = 27/40 x 1/hc + 9/40 x 1/as + 3/40 x hs + 1/40 x ac. tA = 27/40 x 1/ac + 9/40 x 1/hs + 3/40 x as + 1/40 x hc. Rate = the bigger of tH and tA divided by the smaller. The predicted side is the side with the bigger t. Every match is counted except matches with a zero average. Rate 2+ is a part of Rate 1.6+. Predicted side won = that team scored more (a draw counts as not winning). Rate 1.6+ by symbol = the predicted side of each Rate 1.6+ match, with and without each symbol.');
-    out.push('🎯 on the Rate list = x/y shot ' + SHOT_CUT + '+: home a = (hs x 1/hc x ac x 1/as)^(1/4) and x = a/(1+a) x 100; away b = (as x 1/ac x hc x 1/hs)^(1/4) and y = b/(1+b) x 100. b = 1/a, so x + y = 100 and only one side can reach a cut above 50. The 🎯 goes on the Rate 1.6+ supported side only when its own value reaches the cut. The x/y shot block tracks the side at each cut (55, 57, 60, 65) on every match: "the Rate 1.6+ side" = that side is also the Rate 1.6+ predicted side. A formula that divides by 0 (hc, as, ac or hs equal 0) gives no shot.');
-    out.push('Double chance = the Rate 1.6+ supported side wins OR the match is a draw (home side: 1X, away side: X2). Compare it with the "Predicted side won" lines above and with the baseline (the share of sides that do not lose, any side). Rate 2+ is a part of Rate 1.6+; 🎯 in the double chance lines is the Rate list 🎯 (x/y shot ' + SHOT_CUT + '+).');
+    out.push('Rate study: the rate of a team is the fourth root of its ratio. Home a = (hs x 1/hc x ac x 1/as)^(1/4). Away b = (as x 1/ac x hc x 1/hs)^(1/4) = 1/a, so only one team has a rate above 1: that is the supported team. Rate 1.6+ = the supported team rate is 1.6 or more (1.6 included, exact: a^4 = hs x ac / (hc x as) against 1.6^4 = 6.5536). Rate 2+ is a part of Rate 1.6+. Every match is counted except matches with a zero average. Supported team won = that team scored more (a draw counts as not winning). Rate 1.6+ by symbol = the supported team of each Rate 1.6+ match, with and without each symbol. There is no 🎯 here any more: the old 🎯 (a/(1+a) x 100 of 57 or more) was only a rate of 1.33 or more, so every team of the 1.6+ list had it.');
+    out.push('Double chance = the Rate 1.6+ supported team wins OR the match is a draw (home side: 1X, away side: X2). Compare it with the "Supported team won" lines above and with the baseline (the share of sides that do not lose, any side). Rate 2+ is a part of Rate 1.6+.');
+    out.push('Rate cuts: for every match, the team whose rate reaches the cut (1.2, 1.4, 1.6, 1.8, 2; each cut includes its own number; the lower cuts hold the higher ones). All = every team that reaches the cut and won %. RX 2+ side = those teams that are also RX 2+ sides. Not RX 2+ = the rest. Use it to see at which rate the winning share really goes up, and compare with the baseline win lines above.');
     out.push('N check: n = (hs x hc x as x ac)^(1/4), the fourth root of the four averages multiplied. It looks at the OVER 2 list by its Final total (predicted home + away, not the real goals): Final total exactly 3 with n above 1.5 against n of 1.5 or less, hit = Over 1.5 (2+ goals); Final total 4 or more with n above 2 against n of 2 or less, hit = Over 2.5 (3+ goals). n of exactly 1.5 or 2 falls in the "or less" group. Compare the two lines of each pair, and with the Over 1.5 and Over 2.5 baselines above.');
-    out.push('🎯 on the Over 2 list = the n check qualifies: Final total 3 with n above 1.5, or Final total 4 or more with n above 2 (n is shown in brackets next to each match in the ranking). "Final total 3+ with 🎯 / without 🎯" splits the OVER 2 list by it (Over 3.5 and Over 2.5 percentages). It is a different 🎯 from the Rate list one.');
+    out.push('🎯 on the Over 2 list = the n check qualifies: Final total 3 with n above 1.5, or Final total 4 or more with n above 2 (n is shown in brackets next to each match in the ranking). "Final total 3+ with 🎯 / without 🎯" splits the OVER 2 list by it (Over 3.5 and Over 2.5 percentages).');
     out.push('Team Over 1.5 = a team whose own Neo (Neo Home for the home team, Neo Away for the away team) is 2 or more (2 included). Neo Home = 1/4 x bigger + 3/4 x smaller of (hs, ac). Neo Away = the same with (as, hc). Both teams of one match can be counted. Scored 2+ = that team scored 2 or more goals. Compare with the baseline line for a team scoring 2+.');
     out.push('C: A = 6/7 x smaller conceded + 1/7 x bigger conceded, B = 6/7 x smaller scored + 1/7 x bigger scored, C = P formula on A and B. C above 60 = strictly more than 60. C 65+ = 65 included. f 3+ = f of 3.00 or more, f 4+ = f of 4.00 or more.');
     out.push('Final t = tH + tA, where tH = 1/3 x bigger + 2/3 x smaller of (hs, ac) and tA = the same with (as, hc); t from 3 to 3.5 includes both 3 and 3.5, t above 3.5 does not include 3.5. Final home:away = each side ((1/3 x bigger + 2/3 x smaller) x (smaller / bigger)) rounded to the nearest whole number (0.5 goes up); Final total = home + away. The Final total groups overlap (3+ holds 3 and 4+).');
