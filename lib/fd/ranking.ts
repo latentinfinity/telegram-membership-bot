@@ -1,23 +1,23 @@
 // lib/fd/ranking.ts  (REPLACES the earlier version) - Rankings. Read only. Private chat only.
 // WHAT THE RANKING SHOWS (football, in this order):
-//   1) RATE 1.6+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
+//   1) RATE 1.5+   2) DRAW   3) GG + OVER 2.5   4) TEAM OVER 1.5   5) OVER (P 75+)   6) OVER 2
 //   7) OVER 3 (the goal pick of every match)   8) OVER 4 (Over 2.5 confidence 80%+)
 //   The plain WIN list (every side by point) is gone.
 // Home point = ((hs / (1 + hc)) * ac) / (1 + as)
 // Away point = ((as / (1 + ac)) * hc) / (1 + hs)
-// RATE 1.6+ (football only): the rate of a team is the fourth root of its ratio:
+// RATE 1.5+ (football only): the rate of a team is the fourth root of its ratio:
 //   Home: a = (hs * (1/hc) * ac * (1/as))^(1/4)
 //   Away: b = (as * (1/ac) * hc * (1/hs))^(1/4)        (b = 1 / a, so only one team can be above 1)
 //   There is no tH / tA, no a/(1+a)*100 and no 🎯 on this list any more.
-//   A team is listed when its rate is 1.6 or more (1.6 included): the home team when a >= 1.6, the away
-//   team when b >= 1.6. One list, highest rate first, formatted like the old Win list: team name, rate
+//   A team is listed when its rate is 1.5 or more (1.5 included): the home team when a >= 1.5, the away
+//   team when b >= 1.5. One list, highest rate first, formatted like the old Win list: team name, rate
 //   (3 decimals), Home vs / Away at, date.
 //   The team gets a 💥 when its Neo rate is 2 or more (Home side: Neo Home / Neo Away, Away side:
 //   Neo Away / Neo Home, 2 included, needs the opposing part above 0).
-//   Exact integer maths on a^4 = (hsH*acH) / (hcH*asH) (the hundredths cancel): 1.6^4 = 4096/625, so
-//   rate >= 1.6 <=> 625 * big >= 4096 * small; rate >= 2 <=> big >= 16 * small (big and small = the bigger
-//   and the smaller of hsH*acH and hcH*asH). A match with a zero average (hs, hc, as or ac) has no rate
-//   and is left out.
+//   Exact integer maths on a^4 = (hsH*acH) / (hcH*asH) (the hundredths cancel): 1.5^4 = 81/16, so
+//   rate >= 1.5 <=> 16 * big >= 81 * small (ge15); rate >= 1.6 <=> 625 * big >= 4096 * small (ge16, kept
+//   for lib/fd/track.ts); rate >= 2 <=> big >= 16 * small (ge2). big and small = the bigger and the smaller
+//   of hsH*acH and hcH*asH. A match with a zero average (hs, hc, as or ac) has no rate and is left out.
 // RX 2+ (BASKETBALL only, kept as it was): Home rx = Home point / Away point,
 //   Away rx = Away point / Home point. A side qualifies when its rx is 2 or more
 //   (exact integer maths). If the opposing point is 0 the side is eliminated.
@@ -110,9 +110,9 @@
 // Part 2: the matches pasted into the storage (one list across all leagues).
 // Exported for lib/fd/track.ts and lib/fd/scoreXY.ts: isDraw, rxQualifies, overRate, the score
 // functions, fHundredths, hHundredths, heartRates, score2Xy, boomQualifies, ggOverQualifies,
-// neoParts400, qValue, cAtLeast65, studyRate (now the fourth-root rate), rateAtLeast, shotAtLeast (no longer
-// used by the Rate list, kept because other files may import it), finalSide, finalT300, nAbove15, nAbove2,
-// tsquare10000, recC and goalPick.
+// neoParts400, qValue, cAtLeast65, studyRate (the fourth-root rate: ge15, ge16 and ge2), rateAtLeast,
+// shotAtLeast (no longer used by the Rate list, kept because other files may import it), finalSide,
+// finalT300, nAbove15, nAbove2, tsquare10000, recC and goalPick.
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const LIMIT = 3500;
@@ -227,7 +227,7 @@ export function shotAtLeast(
 
 // RATE test at any cut, exact integer maths, averages in hundredths. The rate of a team is the fourth
 // root of its ratio: Home a = (hs*(1/hc)*ac*(1/as))^(1/4), Away b = 1/a. With the cut written as the
-// fraction num/den (1.6 = 8/5, 2 = 2/1): home rate >= num/den <=> hsH*acH * den^4 >= hcH*asH * num^4;
+// fraction num/den (1.5 = 3/2, 1.6 = 8/5, 2 = 2/1): home rate >= num/den <=> hsH*acH * den^4 >= hcH*asH * num^4;
 // away rate >= num/den <=> hcH*asH * den^4 >= hsH*acH * num^4. Needs all four averages above 0.
 export function rateAtLeast(
   hsH: number,
@@ -453,20 +453,22 @@ export function finalT300(xH: number, yH: number): number {
 }
 
 // RATE, exact integer maths with BigInt, averages in hundredths. (The name studyRate is kept because
-// other files import it; the formula is the new fourth-root rate.)
+// other files import it; the formula is the fourth-root rate.)
 //   Home: a = (hs * (1/hc) * ac * (1/as))^(1/4)
 //   Away: b = (as * (1/ac) * hc * (1/hs))^(1/4) = 1 / a
 // With every average in hundredths the hundredths cancel: a^4 = (hsH*acH) / (hcH*asH) = top / bot.
 // side = the team with the rate above 1 (Home when top > bot, Away when bot > top, Tie when equal).
-// rate = that team's rate = (big / small)^(1/4), 1 or more. Rate >= 1.6 <=> (8/5)^4 = 4096/625, so
-// 625*big >= 4096*small. Rate >= 2 <=> big >= 16*small.
+// rate = that team's rate = (big / small)^(1/4), 1 or more.
+//   ge15 (the cut of the RATE 1.5+ list): rate >= 1.5 <=> (3/2)^4 = 81/16, so 16*big >= 81*small.
+//   ge16 (kept for lib/fd/track.ts): rate >= 1.6 <=> (8/5)^4 = 4096/625, so 625*big >= 4096*small.
+//   ge2: rate >= 2 <=> big >= 16*small.
 // null when hs, hc, as or ac is 0 (a denominator would be 0).
 export function studyRate(
   hsH: number,
   hcH: number,
   asH: number,
   acH: number
-): { side: 'Home' | 'Away' | 'Tie'; rate: number; ge16: boolean; ge2: boolean } | null {
+): { side: 'Home' | 'Away' | 'Tie'; rate: number; ge15: boolean; ge16: boolean; ge2: boolean } | null {
   if (hsH <= 0 || hcH <= 0 || asH <= 0 || acH <= 0) return null;
   const B = (n: number) => BigInt(n);
   const top = B(hsH) * B(acH); // a^4 = top / bot
@@ -476,6 +478,7 @@ export function studyRate(
   return {
     side: top > bot ? 'Home' : bot > top ? 'Away' : 'Tie',
     rate: Math.pow(Number(big) / Number(small), 0.25),
+    ge15: B(16) * big >= B(81) * small,
     ge16: B(625) * big >= B(4096) * small,
     ge2: big >= B(16) * small,
   };
@@ -584,7 +587,7 @@ type RxItem = {
   order: number;
 };
 type RateItem = {
-  team: string; // the team whose rate is 1.6 or more
+  team: string; // the team whose rate is 1.5 or more
   rate: number; // its rate (the fourth-root value)
   boom: boolean; // 💥: the team's Neo rate is 2 or more
   line: string;
@@ -795,12 +798,12 @@ function pack(header: string, entries: string[], footer: string): string[] {
   return messages;
 }
 
-// The RATE 1.6+ section (football only): every team whose rate (the fourth-root value) is 1.6 or more,
+// The RATE 1.5+ section (football only): every team whose rate (the fourth-root value) is 1.5 or more,
 // one list, highest rate first. Formatted like the old WIN list: team name, rate (3 decimals),
 // Home vs / Away at, then the date or league. 💥 after the name when the team's Neo rate is 2+.
 // The footer carries the notes (not ranked matches, no accuracy promised).
 function rateMessages(title: string, items: RateItem[], footer: string): string[] {
-  const header = 'RATE 1.6+ - ' + title + ' (' + items.length + ')';
+  const header = 'RATE 1.5+ - ' + title + ' (' + items.length + ')';
   if (items.length === 0) return [header + '\nNone' + (footer ? '\n\n' + footer : '')];
   const sorted = items.slice().sort((a, b) => b.rate - a.rate || a.order - b.order);
   const entries = sorted.map(
@@ -1107,10 +1110,10 @@ export async function rankCompetition(
       const hp = homePoint(hs, hc, as, ac);
       const ap = awayPoint(hs, hc, as, ac);
 
-      // RATE 1.6+: the team whose rate (fourth-root value) is 1.6 or more, 💥 when its Neo rate is 2 or more.
+      // RATE 1.5+: the team whose rate (fourth-root value) is 1.5 or more, 💥 when its Neo rate is 2 or more.
       const bm = boomQualifies(hsH, hcH, asH, acH);
       const sr = studyRate(hsH, hcH, asH, acH);
-      if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
+      if (sr !== null && sr.ge15 && sr.side !== 'Tie') {
         const isHome = sr.side === 'Home';
         rateItems.push({
           team: isHome ? r.home_name : r.away_name,
@@ -1263,9 +1266,9 @@ function rankPastedGroup(rows: PastedRow[], basketball: boolean): string[] {
         rxItems.push({ team: awayName, rx: ap / hp, tick: rxTick, star: xy.y > xy.x, boom: bm.away, heart: hr !== null && hr.away, heartRate: hr !== null ? hr.rateAway : null, line: 'Away at ' + homeName, extra: league, order: i * 2 + 1 });
       }
     } else {
-      // RATE 1.6+: the team whose rate (fourth-root value) is 1.6 or more, 💥 when its Neo rate is 2 or more.
+      // RATE 1.5+: the team whose rate (fourth-root value) is 1.5 or more, 💥 when its Neo rate is 2 or more.
       const sr = studyRate(hsH, hcH, asH, acH);
-      if (sr !== null && sr.ge16 && sr.side !== 'Tie') {
+      if (sr !== null && sr.ge15 && sr.side !== 'Tie') {
         const isHome = sr.side === 'Home';
         rateItems.push({
           team: isHome ? homeName : awayName,
